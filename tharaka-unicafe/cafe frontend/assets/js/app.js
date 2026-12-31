@@ -22,6 +22,8 @@ if (localStorage.getItem("unicafe-app-data-version") !== appDataVersion) {
 }
 
 let cart = JSON.parse(sessionStorage.getItem("unicafe-cart") || "{}");
+let pendingLivePaymentOrderId = Number(sessionStorage.getItem("unicafe-pending-live-payment-order")) || null;
+let selectedOrderId = null;
 const savedMealStock = JSON.parse(localStorage.getItem("unicafe-meal-stock") || "null");
 let mealStock = Object.fromEntries(meals.map(meal => {
   const savedStock = savedMealStock?.[meal.id];
@@ -47,6 +49,8 @@ const PREDINE_UPLOADS_BASE = `http://${window.location.hostname}:3001`;
 let csrfToken = "";
 let signedInAccount = null;
 let isSignedIn = false;
+let pendingDemoPayment = null;
+let demoPaymentCancelRequested = false;
 
 async function apiRequest(path, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -190,11 +194,20 @@ async function loadMeals(silent = false) {
 }
 
 function pageHeading(eyebrow, title, action = "") {
-  return `<div class="page-heading"><div><p class="eyebrow">${eyebrow}</p><h1>${title}</h1></div>${action || '<span class="date-text">Wednesday, December 23</span>'}</div>`;
+  const today = new Date().toLocaleDateString("en-KE", { weekday: "long", month: "long", day: "numeric" });
+  return `<div class="page-heading"><div><p class="eyebrow">${eyebrow}</p><h1>${title}</h1></div>${action || `<span class="date-text">${today}</span>`}</div>`;
 }
 
-function orderProgress() {
-  const collected = activePickupPass?.status === "Collected";
+function orderProgress(order) {
+  if (order && ["cancelled", "payment_failed"].includes(order.rawStatus)) {
+    const message = order.rawStatus === "payment_failed"
+      ? "Payment failed, so this order did not proceed."
+      : "This order was cancelled.";
+    return `<div class="alert alert-danger mb-0 d-flex align-items-start gap-2" role="status">
+      <i class="fa-solid fa-circle-xmark mt-1"></i><div><strong>Order Cancelled</strong><div class="small">${message}</div></div>
+    </div>`;
+  }
+  const collected = order?.rawStatus === "served" || (!order && activePickupPass?.status === "Collected");
   return `<div class="progress-track three-step">
     <div class="step done"><i class="fa-solid fa-check"></i><span>Paid</span></div>
     <div class="step done"><i class="fa-solid fa-check"></i><span>Accepted</span></div>
@@ -202,18 +215,34 @@ function orderProgress() {
   </div>`;
 }
 
+function orderStatusLabel(rawStatus) {
+  if (rawStatus === "served") return "Collected";
+  return rawStatus.split("_").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+}
+
 function renderStudent() {
-  content.innerHTML = `${pageHeading("Student dashboard", "Welcome")}
+  const studentName = signedInAccount?.full_name?.trim() || signedInAccount?.username?.trim() || "Student";
+  const greetingName = studentName.split(/\s+/)[0];
+  const inProgressStatuses = new Set(["pending_payment", "paid", "awaiting_collection"]);
+  const completedStatuses = new Set(["served", "verified"]);
+  const paidStatuses = new Set(["paid", "awaiting_collection", "verified", "served"]);
+  const inProgressCount = recentOrders.filter(order => inProgressStatuses.has(order.rawStatus)).length;
+  const completedCount = recentOrders.filter(order => completedStatuses.has(order.rawStatus)).length;
+  const totalSpent = recentOrders.reduce(
+    (total, order) => total + (paidStatuses.has(order.rawStatus) ? order.total : 0),
+    0
+  );
+  content.innerHTML = `${pageHeading("Student dashboard", "Welcome, " + escapeHtml(greetingName))}
     <div class="stats-grid">
-      <div class="stat-card"><div class="stat-top"><span>Total orders</span><span class="stat-icon"><i class="fa-solid fa-bag-shopping"></i></span></div><strong>0</strong><small>No orders yet</small></div>
-      <div class="stat-card"><div class="stat-top"><span>In progress</span><span class="stat-icon"><i class="fa-solid fa-clock"></i></span></div><strong>0</strong><small>No active orders</small></div>
-      <div class="stat-card"><div class="stat-top"><span>Completed</span><span class="stat-icon"><i class="fa-solid fa-circle-check"></i></span></div><strong>0</strong><small>No completed orders</small></div>
-      <div class="stat-card"><div class="stat-top"><span>Total spent</span><span class="stat-icon"><i class="fa-solid fa-wallet"></i></span></div><strong>${formatKES(0)}</strong><small>No payments yet</small></div>
+      <div class="stat-card"><div class="stat-top"><span>Total orders</span><span class="stat-icon"><i class="fa-solid fa-bag-shopping"></i></span></div><strong>${recentOrders.length.toLocaleString("en-KE")}</strong><small>All orders placed</small></div>
+      <div class="stat-card"><div class="stat-top"><span>In progress</span><span class="stat-icon"><i class="fa-solid fa-clock"></i></span></div><strong>${inProgressCount.toLocaleString("en-KE")}</strong><small>Active orders</small></div>
+      <div class="stat-card"><div class="stat-top"><span>Completed</span><span class="stat-icon"><i class="fa-solid fa-circle-check"></i></span></div><strong>${completedCount.toLocaleString("en-KE")}</strong><small>Served orders</small></div>
+      <div class="stat-card"><div class="stat-top"><span>Total spent</span><span class="stat-icon"><i class="fa-solid fa-wallet"></i></span></div><strong>${formatKES(totalSpent)}</strong><small>Paid orders</small></div>
     </div>
     <div class="dashboard-grid">
       <div>
         <div class="panel"><div class="panel-header"><h2>Recent orders</h2><button class="text-button" data-page="orders">View all</button></div>
-          ${recentOrders.length ? recentOrders.slice(0, 3).map(order => `<div class="order-card"><img class="order-thumb" src="${escapeHtml(order.image)}" alt="${escapeHtml(order.meal)}"><div class="order-info"><strong>${escapeHtml(order.id)} · ${escapeHtml(order.meal)}</strong><small>${escapeHtml(order.date)}</small></div><span class="status">${escapeHtml(order.status)}</span></div>`).join("") : '<div class="panel p-4 text-muted">No recent orders.</div>'}
+          ${recentOrders.length ? recentOrders.slice(0, 3).map(order => `<div class="order-card"><div class="mini-meal-photo">${mealPhotoMarkup({ name: order.meal, image: order.image }, "order-thumb")}<span class="meal-photo-placeholder" aria-hidden="true"><i class="fa-solid fa-utensils"></i></span></div><div class="order-info"><strong>${escapeHtml(order.id)} · ${escapeHtml(order.meal)}</strong><small>${escapeHtml(order.date)}</small></div><span class="status">${escapeHtml(order.status)}</span></div>`).join("") : '<div class="panel p-4 text-muted">No recent orders.</div>'}
         </div>
         <div class="panel mt-3"><div class="panel-header"><h2>Recommended for you</h2><button class="text-button" data-page="menu">Browse menu</button></div>
           <div class="row g-2 p-2">${meals.length ? meals.slice(0, 3).map(meal => `<div class="col-md-4"><div class="d-flex align-items-center gap-2 p-2"><div class="mini-meal-photo">${mealPhotoMarkup(meal)}<span class="meal-photo-placeholder" aria-hidden="true"><i class="fa-solid fa-utensils"></i></span></div><div class="flex-grow-1"><strong style="font-size:12px">${escapeHtml(meal.name)}</strong><br><small class="text-muted">${formatKES(meal.price)}</small></div></div></div>`).join("") : '<div class="col-12 p-3 text-muted">No recommended meals yet.</div>'}</div>
@@ -295,6 +324,8 @@ function renderMenuCards(category, query) {
 function renderOrders() {
   const pass = activePickupPass;
   const passCard = pass ? pickupPassCard(pass) : "";
+  const selectedOrder = recentOrders.find(order => order.id === selectedOrderId) || recentOrders[0];
+  selectedOrderId = selectedOrder?.id || null;
   content.innerHTML = `${pageHeading("Order history", "My orders", '<span></span>')}
     <div class="orders-date"><span>Today</span><strong>${new Date().toLocaleDateString("en-KE", { weekday: "long", month: "short", day: "numeric" })}</strong></div>
     ${passCard ? `<div class="pickup-section"><p class="eyebrow">Paid & ready</p><div class="pickup-grid">${passCard}</div></div>` : ""}
@@ -305,7 +336,7 @@ function renderOrders() {
           ${recentOrders.length ? recentOrders.map(order => `<tr><td><strong>${escapeHtml(order.id)}</strong></td><td>${escapeHtml(order.meal)}</td><td>${escapeHtml(order.date)}</td><td>${formatKES(order.total)}</td><td><span class="status">${escapeHtml(order.status)}</span></td><td><button class="text-button" data-order="${escapeHtml(order.id)}">Track / Receipt</button></td></tr>`).join("") : '<tr><td colspan="6" class="text-center text-muted p-4">No orders yet.</td></tr>'}
           </tbody></table>
         </div>
-        ${recentOrders.length ? `<div class="panel mt-3 progress-card"><h3>Order progress</h3>${orderProgress(true)}</div>` : ""}
+        ${selectedOrder ? `<div class="panel mt-3 progress-card"><h3>Order progress</h3>${orderProgress(selectedOrder)}</div>` : ""}
       </div>
     </div>`;
 }
@@ -373,17 +404,22 @@ async function refreshStudentData() {
   if (results[0].status === "fulfilled" && Array.isArray(results[0].value.data)) {
     recentOrders = results[0].value.data.map(order => {
       const items = Array.isArray(order.items) ? order.items : [];
-      const firstMeal = items[0] && meals.find(meal => meal.id === Number(items[0].meal_id));
+      const firstItem = items[0];
+      const firstMeal = firstItem && meals.find(meal =>
+        (firstItem.meal_id && meal.id === Number(firstItem.meal_id))
+        || (firstItem.name && meal.name.toLowerCase() === String(firstItem.name).toLowerCase())
+      );
       const rawStatus = String(order.status || "pending");
-      const status = rawStatus.split("_").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+      const status = orderStatusLabel(rawStatus);
       const createdAt = new Date(order.created_at);
       return {
         id: order.order_reference || String(order.id),
         meal: items.map(item => `${Number(item.quantity) || 0}× ${item.name}`).join(", ") || "Order",
-        image: firstMeal?.image || "",
+        image: resolveMealImageUrl(firstItem?.image_url || firstItem?.image) || firstMeal?.image || "",
         date: Number.isNaN(createdAt.getTime()) ? "" : createdAt.toLocaleDateString("en-KE"),
         total: Number(order.total_amount) || 0,
-        status
+        status,
+        rawStatus
       };
     });
     if (currentPage === "orders") renderOrders();
@@ -499,7 +535,11 @@ function updateCart() {
   const entries = Object.entries(cart).map(([id, quantity]) => ({ meal: meals.find(meal => meal.id === Number(id)), quantity })).filter(item => item.meal);
   const subtotal = entries.reduce((sum, item) => sum + item.meal.price * item.quantity, 0);
   const count = entries.reduce((sum, item) => sum + item.quantity, 0);
-  sessionStorage.setItem("unicafe-cart", JSON.stringify(cart));
+  if (Object.keys(cart).length) sessionStorage.setItem("unicafe-cart", JSON.stringify(cart));
+  else {
+    localStorage.removeItem("unicafe-cart");
+    sessionStorage.removeItem("unicafe-cart");
+  }
   document.querySelector("#headerCartCount")?.replaceChildren(document.createTextNode(count));
   document.querySelector("#cartCount")?.replaceChildren(document.createTextNode(count));
   document.querySelector("#cartSubtotal").textContent = formatKES(subtotal);
@@ -509,6 +549,20 @@ function updateCart() {
   const cartItems = document.querySelector("#cartItems");
   cartItems.innerHTML = entries.length ? entries.map(({ meal, quantity }) => `<div class="cart-row"><div class="mini-meal-photo cart-photo-mini">${mealPhotoMarkup(meal)}<span class="meal-photo-placeholder" aria-hidden="true"><i class="fa-solid fa-utensils"></i></span></div><div><strong>${escapeHtml(meal.name)}</strong><small>${formatKES(meal.price)}</small></div><div class="qty-control"><button data-qty="-1" data-id="${escapeHtml(meal.id)}">−</button><span>${quantity}</span><button data-qty="1" data-id="${escapeHtml(meal.id)}" ${mealStock[meal.id] === 0 ? "disabled" : ""}>+</button></div></div>`).join("") : `<div class="text-center text-muted py-5"><i class="fa-solid fa-bag-shopping fs-2 mb-3"></i><p>Your cart is empty</p></div>`;
   bindMealImageFallbacks(cartItems);
+}
+
+function clearCartAfterSuccessfulPayment() {
+  cart = {};
+  localStorage.removeItem("unicafe-cart");
+  sessionStorage.removeItem("unicafe-cart");
+  updateCart();
+  document.querySelector("#cartPayment").hidden = true;
+  document.querySelector("#cartReview").hidden = false;
+}
+
+function clearPendingLivePayment() {
+  pendingLivePaymentOrderId = null;
+  sessionStorage.removeItem("unicafe-pending-live-payment-order");
 }
 
 function updateMealStockDisplay(id) {
@@ -613,7 +667,12 @@ document.addEventListener("click", event => {
     } else showToast("Collection recorded successfully");
   }
   const orderButton = event.target.closest("[data-order]");
-  if (orderButton) showToast(`Order ${orderButton.dataset.order} details opened`);
+  if (orderButton) {
+    selectedOrderId = orderButton.dataset.order;
+    const selectedOrder = recentOrders.find(order => order.id === selectedOrderId);
+    renderOrders();
+    showToast(`Tracking order ${selectedOrderId}${selectedOrder ? ` · ${selectedOrder.status}` : ""}`);
+  }
 });
 
 const headerCartButton = document.querySelector("#headerCartButton");
@@ -633,6 +692,11 @@ document.querySelector("#paymentBack")?.addEventListener("click", () => {
 });
 
 document.querySelector("#payNowBtn")?.addEventListener("click", async event => {
+  const payButton = event.currentTarget;
+  if (pendingLivePaymentOrderId) {
+    showToast("A payment is still pending. Please wait for its confirmation.");
+    return;
+  }
   const phoneInput = document.querySelector("#mpesaPhone");
   const phone = phoneInput.value.replace(/\D/g, "");
   const validPhone = /^7\d{8}$/.test(phone);
@@ -644,8 +708,8 @@ document.querySelector("#payNowBtn")?.addEventListener("click", async event => {
     return;
   }
   phoneInput.classList.remove("is-invalid");
-  event.target.disabled = true;
-  event.target.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Waiting for PIN...';
+  payButton.disabled = true;
+  payButton.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Waiting for PIN...';
   status.className = "payment-status pending";
   try {
     const entries = Object.entries(cart).map(([id, quantity]) => ({
@@ -666,19 +730,165 @@ document.querySelector("#payNowBtn")?.addEventListener("click", async event => {
       body: JSON.stringify({ csrf_token: csrfToken, order_id: orderId, phone })
     });
 
-    event.target.disabled = false;
-    event.target.innerHTML = '<i class="fa-solid fa-mobile-screen-button me-2"></i>Pay with M-Pesa';
+    payButton.disabled = false;
+    payButton.innerHTML = '<i class="fa-solid fa-mobile-screen-button me-2"></i>Pay with M-Pesa';
+    if (paymentPayload.data.demo_mode === true || paymentPayload.data.mode === "demo") {
+      pendingDemoPayment = {
+        orderId,
+        orderReference: orderPayload.data.order_reference,
+        checkoutRequestId: paymentPayload.data.checkout_request_id,
+        amount: Number(paymentPayload.data.amount ?? orderPayload.data.total_amount),
+        confirming: false
+      };
+      demoPaymentCancelRequested = false;
+      document.querySelector("#demoMpesaPrompt").textContent =
+        `Enter M-Pesa PIN to pay ${formatKES(pendingDemoPayment.amount)} to Tharaka UniCafe`;
+      document.querySelector("#demoMpesaPin").value = "";
+      document.querySelector("#demoMpesaError").hidden = true;
+      document.querySelector("#demoMpesaForm").hidden = false;
+      document.querySelector("#demoPaymentReceipt").hidden = true;
+      document.querySelector("#demoMpesaTitle").textContent = "M-Pesa Demo Prompt";
+      status.className = "payment-status pending";
+      status.textContent = `Demo STK Push started for order ${orderPayload.data.order_reference}.`;
+      const demoModalElement = document.querySelector("#demoMpesaModal");
+      const cartDrawerElement = document.querySelector("#cartDrawer");
+      const cartDrawer = bootstrap.Offcanvas.getInstance(cartDrawerElement);
+      const showDemoModal = () => bootstrap.Modal.getOrCreateInstance(demoModalElement).show();
+      if (cartDrawer && cartDrawerElement.classList.contains("show")) {
+        cartDrawerElement.addEventListener("hidden.bs.offcanvas", showDemoModal, { once: true });
+        cartDrawer.hide();
+      } else {
+        showDemoModal();
+      }
+      return;
+    }
+
     status.className = "payment-status pending";
     status.textContent = "Check your phone and enter your M-Pesa PIN. Order " + orderPayload.data.order_reference + " is waiting for the Daraja callback.";
-    cart = {};
-    updateCart();
+    pendingLivePaymentOrderId = Number(orderId);
+    sessionStorage.setItem("unicafe-pending-live-payment-order", String(orderId));
+    void refreshPendingLivePayment();
     showToast(paymentPayload.data.message);
   } catch (error) {
-    event.target.disabled = false;
-    event.target.innerHTML = '<i class="fa-solid fa-mobile-screen-button me-2"></i>Pay with M-Pesa';
+    payButton.disabled = false;
+    payButton.innerHTML = '<i class="fa-solid fa-mobile-screen-button me-2"></i>Pay with M-Pesa';
     status.className = "payment-status error";
     status.textContent = error instanceof Error ? error.message : "Payment could not be initiated.";
   }
+});
+
+document.querySelector("#demoMpesaForm")?.addEventListener("submit", async event => {
+  event.preventDefault();
+  const pending = pendingDemoPayment;
+  const pinInput = document.querySelector("#demoMpesaPin");
+  const confirmButton = document.querySelector("#demoMpesaConfirm");
+  const cancelButton = document.querySelector("#demoMpesaCancel");
+  const closeButton = document.querySelector("#demoMpesaClose");
+  const errorMessage = document.querySelector("#demoMpesaError");
+  if (!pending) {
+    errorMessage.textContent = "There is no pending demo payment.";
+    errorMessage.hidden = false;
+    return;
+  }
+  const pin = pinInput.value.trim();
+  if (!/^\d{4,6}$/.test(pin)) {
+    errorMessage.textContent = "Enter any 4–6 digits to confirm this demo payment.";
+    errorMessage.hidden = false;
+    return;
+  }
+
+  pending.confirming = true;
+  confirmButton.disabled = true;
+  cancelButton.disabled = true;
+  closeButton.disabled = true;
+  confirmButton.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Confirming...';
+  errorMessage.hidden = true;
+  try {
+    const confirmation = await apiRequest("/payments/callback", {
+      method: "POST",
+      body: JSON.stringify({
+        csrf_token: csrfToken,
+        demo_confirmation: true,
+        checkout_request_id: pending.checkoutRequestId,
+        pin
+      })
+    });
+    if (confirmation.data?.payment_status !== "successful") {
+      throw new Error("The payment confirmation was not successful.");
+    }
+    clearCartAfterSuccessfulPayment();
+    const [paymentPayload, ticketPayload] = await Promise.all([
+      apiRequest(`/payments/status/${pending.orderId}`),
+      apiRequest(`/qr-tickets/${pending.orderId}`)
+    ]);
+    if (paymentPayload.data.status !== "successful" || Number(ticketPayload.data.order_id) !== Number(pending.orderId)) {
+      throw new Error("Payment completed, but its receipt or pickup ticket could not be confirmed.");
+    }
+
+    document.querySelector("#demoReceiptOrder").textContent =
+      ticketPayload.data.order_reference || pending.orderReference;
+    document.querySelector("#demoReceiptAmount").textContent =
+      formatKES(Number(paymentPayload.data.amount) || pending.amount);
+    document.querySelector("#demoReceiptNumber").textContent =
+      paymentPayload.data.mpesa_receipt_number || "Demo receipt unavailable";
+    document.querySelector("#demoReceiptTicket").textContent = "Active pickup QR ticket generated";
+    const paymentStatus = document.querySelector("#paymentStatus");
+    paymentStatus.className = "payment-status success";
+    paymentStatus.textContent = `Payment complete · receipt ${paymentPayload.data.mpesa_receipt_number}.`;
+    document.querySelector("#demoMpesaForm").hidden = true;
+    document.querySelector("#demoPaymentReceipt").hidden = false;
+    document.querySelector("#demoMpesaTitle").textContent = "Payment receipt";
+    pendingDemoPayment = null;
+    pinInput.value = "";
+    void loadMeals(true);
+    void refreshStudentData();
+    showToast("Demo payment successful. Your receipt and pickup ticket are ready.");
+  } catch (error) {
+    pending.confirming = false;
+    confirmButton.disabled = false;
+    cancelButton.disabled = false;
+    closeButton.disabled = false;
+    confirmButton.textContent = "Confirm Payment";
+    errorMessage.textContent = error instanceof Error ? error.message : "Could not complete the demo payment.";
+    errorMessage.hidden = false;
+  }
+});
+
+const requestDemoPaymentCancel = () => {
+  if (pendingDemoPayment && !pendingDemoPayment.confirming) {
+    demoPaymentCancelRequested = true;
+  }
+};
+document.querySelector("#demoMpesaCancel")?.addEventListener("click", requestDemoPaymentCancel);
+document.querySelector("#demoMpesaClose")?.addEventListener("click", requestDemoPaymentCancel);
+document.querySelector("#demoMpesaModal")?.addEventListener("hidden.bs.modal", () => {
+  const abandoned = demoPaymentCancelRequested ? pendingDemoPayment : null;
+  demoPaymentCancelRequested = false;
+  if (abandoned && !abandoned.confirming) {
+    pendingDemoPayment = null;
+    void apiRequest(`/orders/${abandoned.orderId}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ csrf_token: csrfToken })
+    }).then(() => {
+      document.querySelector("#cartPayment").hidden = true;
+      document.querySelector("#cartReview").hidden = false;
+      document.querySelector("#paymentStatus").textContent = "";
+      void refreshStudentData();
+      bootstrap.Offcanvas.getOrCreateInstance(document.querySelector("#cartDrawer")).show();
+      showToast("Demo payment cancelled. Your cart is ready to try again.");
+    }).catch(error => {
+      showToast(error instanceof Error ? error.message : "Could not cancel the pending demo payment.");
+    });
+  }
+  document.querySelector("#demoMpesaForm").reset();
+  document.querySelector("#demoMpesaForm").hidden = false;
+  document.querySelector("#demoPaymentReceipt").hidden = true;
+  document.querySelector("#demoMpesaTitle").textContent = "M-Pesa Demo Prompt";
+  document.querySelector("#demoMpesaError").hidden = true;
+  document.querySelector("#demoMpesaConfirm").disabled = false;
+  document.querySelector("#demoMpesaCancel").disabled = false;
+  document.querySelector("#demoMpesaClose").disabled = false;
+  document.querySelector("#demoMpesaConfirm").textContent = "Confirm Payment";
 });
 
 const sidebarToggle = document.querySelector("#sidebarToggle");
@@ -913,6 +1123,7 @@ async function logoutStudent() {
   cart = {};
   pickupPasses = {};
   activePickupPass = null;
+  clearPendingLivePayment();
   sessionStorage.removeItem("unicafe-cart");
   sessionStorage.removeItem("unicafe-pickup-passes");
   sessionStorage.removeItem("unicafe-active-pickup-pass");
@@ -1199,12 +1410,42 @@ function handleAutomaticQrScan() {
 }
 
 let liveRefreshRunning = false;
+let livePaymentCheckRunning = false;
+async function refreshPendingLivePayment() {
+  const orderId = pendingLivePaymentOrderId;
+  if (!orderId || !isSignedIn || livePaymentCheckRunning) return;
+  livePaymentCheckRunning = true;
+  try {
+    const payload = await apiRequest(`/payments/status/${orderId}`);
+    if (pendingLivePaymentOrderId !== orderId) return;
+    if (payload.data.status === "successful") {
+      clearPendingLivePayment();
+      clearCartAfterSuccessfulPayment();
+      showToast("M-Pesa payment successful. Your cart has been cleared.");
+      void refreshStudentData();
+    } else if (payload.data.status === "failed") {
+      clearPendingLivePayment();
+      const status = document.querySelector("#paymentStatus");
+      status.className = "payment-status error";
+      status.textContent = "Payment failed. Your cart is still available.";
+      showToast("M-Pesa payment failed. Your cart was kept.");
+    }
+  } catch (error) {
+    if (error?.status !== 401) {
+      console.error("Could not check the pending M-Pesa payment status.", error);
+    }
+  } finally {
+    livePaymentCheckRunning = false;
+  }
+}
+
 async function refreshLiveData() {
   if (!isSignedIn || document.visibilityState !== "visible" || liveRefreshRunning) return;
   liveRefreshRunning = true;
   try {
     await loadMeals(true);
     if (isSignedIn) await refreshStudentData();
+    if (isSignedIn) await refreshPendingLivePayment();
   } finally {
     liveRefreshRunning = false;
   }

@@ -116,7 +116,7 @@ CREATE TABLE qr_tickets (
   student_id INT UNSIGNED NOT NULL,
   token_hash CHAR(64) NOT NULL UNIQUE,
   token_ciphertext TEXT NULL,
-  token_nonce CHAR(24) NULL,
+  token_nonce CHAR(32) NULL,
   expires_at DATETIME NOT NULL,
   status ENUM('active','served','cancelled','expired') NOT NULL DEFAULT 'active',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

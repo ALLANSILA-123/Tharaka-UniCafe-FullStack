@@ -30,5 +30,9 @@ function database(): PDO
             if ($error->getCode() !== '42S21') throw $error;
         }
     }
+    $nonceColumn = $pdo->query("SHOW COLUMNS FROM qr_tickets LIKE 'token_nonce'")->fetch();
+    if ($nonceColumn && strtolower((string) $nonceColumn['Type']) !== 'char(32)') {
+        $pdo->exec('ALTER TABLE qr_tickets MODIFY token_nonce CHAR(32) NULL');
+    }
     return $pdo;
 }

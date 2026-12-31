@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Pencil, Plus, Search, Trash2, UsersRound, X } from 'lucide-react';
+import { Eye, EyeOff, Pencil, Plus, Search, Trash2, UsersRound, X } from 'lucide-react';
 import type { StudentAccount, StudentAccountInput } from '../types';
 import { formatCurrency } from '../utils/format';
 
@@ -53,10 +53,12 @@ export function StudentsView({
   const [editingStudent, setEditingStudent] = useState<StudentAccount | null>(null);
   const [studentToDelete, setStudentToDelete] = useState<StudentAccount | null>(null);
   const [form, setForm] = useState<StudentFormValues>(EMPTY_FORM);
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [formError, setFormError] = useState('');
   const [deleteError, setDeleteError] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
   const formOpen = createModalOpen || Boolean(editingStudent);
 
   const filteredStudents = useMemo(() => {
@@ -92,6 +94,10 @@ export function StudentsView({
   }, [createModalOpen, editingStudent]);
 
   useEffect(() => {
+    if (formOpen && passwordVisible) passwordInputRef.current?.focus();
+  }, [formOpen, passwordVisible]);
+
+  useEffect(() => {
     if (!formOpen && !studentToDelete) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || saving || deleting) return;
@@ -108,8 +114,14 @@ export function StudentsView({
 
   const closeForm = () => {
     setEditingStudent(null);
+    setPasswordVisible(false);
     setFormError('');
     onCloseCreateModal();
+  };
+
+  const openEditStudent = (student: StudentAccount, revealPassword = false) => {
+    setEditingStudent(student);
+    setPasswordVisible(revealPassword);
   };
 
   const updateForm = (field: keyof StudentFormValues, value: string) => {
@@ -214,7 +226,7 @@ export function StudentsView({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1060px] text-left text-[12px]">
+          <table className="w-full min-w-[1160px] text-left text-[12px]">
             <thead className="bg-[#F8FAFC] text-[10px] uppercase tracking-wide text-[#64748B] dark:bg-[#0F151C] dark:text-[#94A3B8]">
               <tr>
                 <th className="px-4 py-3 font-semibold">Full Name</th>
@@ -222,6 +234,7 @@ export function StudentsView({
                 <th className="px-4 py-3 font-semibold">Username</th>
                 <th className="px-4 py-3 font-semibold">Email</th>
                 <th className="px-4 py-3 font-semibold">Phone</th>
+                <th className="px-4 py-3 font-semibold">Password</th>
                 <th className="px-4 py-3 text-right font-semibold">Orders</th>
                 <th className="px-4 py-3 text-right font-semibold">Total Spent</th>
                 <th className="px-4 py-3 font-semibold">Joined</th>
@@ -236,6 +249,20 @@ export function StudentsView({
                   <td className="px-4 py-3">{student.username}</td>
                   <td className="px-4 py-3">{student.email}</td>
                   <td className="px-4 py-3">{student.phone || '—'}</td>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <span aria-label="Password hidden" className="font-mono tracking-widest">••••••••</span>
+                      <button
+                        type="button"
+                        onClick={() => openEditStudent(student, true)}
+                        aria-label={`Set a new password for ${student.fullName}`}
+                        title="Open password reset"
+                        className="flex h-7 w-7 items-center justify-center rounded-md text-[#475569] hover:bg-[#F3F4F6] hover:text-[#0F766E] dark:text-[#94A3B8] dark:hover:bg-[#1A232E] dark:hover:text-[#2DD4BF]"
+                      >
+                        <Eye className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </td>
                   <td className="px-4 py-3 text-right tabular-nums">{student.orderCount.toLocaleString()}</td>
                   <td className="px-4 py-3 text-right tabular-nums">{formatCurrency(student.totalSpent)}</td>
                   <td className="px-4 py-3 whitespace-nowrap">{joinedDate(student.createdAt)}</td>
@@ -243,7 +270,7 @@ export function StudentsView({
                     <div className="flex justify-end gap-1">
                       <button
                         type="button"
-                        onClick={() => setEditingStudent(student)}
+                        onClick={() => openEditStudent(student)}
                         aria-label={`Edit ${student.fullName}`}
                         className="flex h-8 w-8 items-center justify-center rounded-md text-[#475569] hover:bg-[#F3F4F6] hover:text-[#0F766E] dark:text-[#94A3B8] dark:hover:bg-[#1A232E] dark:hover:text-[#2DD4BF]"
                       >
@@ -339,17 +366,28 @@ export function StudentsView({
                 <span className="mb-1 block text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
                   {editingStudent ? 'New password (optional)' : 'Password'}
                 </span>
-                <input
-                  type="password"
-                  required={!editingStudent}
-                  minLength={8}
-                  maxLength={72}
-                  value={form.password}
-                  onChange={(event) => updateForm('password', event.target.value)}
-                  autoComplete="new-password"
-                  placeholder={editingStudent ? 'Leave blank to keep current' : 'At least 8 characters'}
-                  className="h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-[13px] text-[#111827] outline-none focus:border-[#0F766E] dark:border-[#2A3644] dark:bg-[#0F151C] dark:text-[#F1F5F9]"
-                />
+                <div className="relative">
+                  <input
+                    ref={passwordInputRef}
+                    type={passwordVisible ? 'text' : 'password'}
+                    required={!editingStudent}
+                    minLength={8}
+                    maxLength={72}
+                    value={form.password}
+                    onChange={(event) => updateForm('password', event.target.value)}
+                    autoComplete="new-password"
+                    placeholder={editingStudent ? 'Leave blank to keep current' : 'At least 8 characters'}
+                    className="h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 pr-10 text-[13px] text-[#111827] outline-none focus:border-[#0F766E] dark:border-[#2A3644] dark:bg-[#0F151C] dark:text-[#F1F5F9]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPasswordVisible((visible) => !visible)}
+                    aria-label={passwordVisible ? 'Hide password' : 'Show password'}
+                    className="absolute right-1 top-1 flex h-8 w-8 items-center justify-center rounded-md text-[#64748B] hover:bg-[#F3F4F6] dark:text-[#94A3B8] dark:hover:bg-[#1A232E]"
+                  >
+                    {passwordVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
               </label>
             </div>
 

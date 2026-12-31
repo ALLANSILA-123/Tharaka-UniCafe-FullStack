@@ -25,9 +25,23 @@ final class PaymentController
         }
 
         try {
-            $result = (new Daraja())->stkPush($phone, (string) $order['total_amount'], (string) $order['order_reference'], 'Tharaka UniCafe order payment');
-        } catch (Throwable $e) {
-            Response::error($e->getMessage(), 502);
+            $mode = self::paymentMode();
+        } catch (RuntimeException $e) {
+            Response::error($e->getMessage(), 500);
+        }
+        if ($mode === 'demo') {
+            $result = [
+                'CheckoutRequestID' => 'ws_CO_DEMO_' . strtoupper(bin2hex(random_bytes(8))),
+                'MerchantRequestID' => 'ws_DEMO_' . strtoupper(bin2hex(random_bytes(6))),
+                'ResponseCode' => '0',
+                'ResponseDescription' => 'Demo STK Push initiated.',
+            ];
+        } else {
+            try {
+                $result = (new Daraja())->stkPush($phone, (string) $order['total_amount'], (string) $order['order_reference'], 'Tharaka UniCafe order payment');
+            } catch (Throwable $e) {
+                Response::error($e->getMessage(), 502);
+            }
         }
 
         if (empty($result['CheckoutRequestID']) || empty($result['MerchantRequestID'])) {
@@ -51,7 +65,12 @@ final class PaymentController
             'order_id' => $orderId,
             'checkout_request_id' => $result['CheckoutRequestID'],
             'merchant_request_id' => $result['MerchantRequestID'],
-            'message' => 'Check your phone and enter your M-Pesa PIN.',
+            'amount' => (float) $order['total_amount'],
+            'mode' => $mode,
+            'demo_mode' => $mode === 'demo',
+            'message' => $mode === 'demo'
+                ? 'Demo STK Push is ready. Confirm the simulated payment to complete checkout.'
+                : 'Check your phone and enter your M-Pesa PIN.',
         ]);
     }
 
@@ -61,11 +80,81 @@ final class PaymentController
         $data = json_decode($body, true);
         if (!is_array($data)) Response::json(['success' => false, 'message' => 'Invalid callback'], 400);
 
+        if (($data['demo_confirmation'] ?? false) === true) {
+            self::confirmDemo($data);
+        }
+        if (self::paymentMode() === 'demo') {
+            Response::json(['success' => true, 'message' => 'Daraja callback ignored in demo mode'], 200);
+        }
+
         $callback = $data['Body']['stkCallback'] ?? null;
         if (!is_array($callback) || empty($callback['CheckoutRequestID'])) {
             Response::json(['success' => true, 'message' => 'Callback acknowledged'], 200);
         }
 
+        try {
+            $result = self::processCallback($callback, $body);
+            Response::json(['success' => true, 'message' => $result['message']], 200);
+        } catch (Throwable $e) {
+            error_log('Daraja callback error: ' . $e->getMessage());
+            Response::json(['success' => false, 'message' => 'Callback processing failed'], 500);
+        }
+    }
+
+    private static function confirmDemo(array $data): never
+    {
+        if (self::paymentMode() !== 'demo') Response::error('Demo payment confirmation is disabled.', 403);
+        $student = Auth::student();
+        Csrf::verify($data['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? null);
+        $checkoutRequestId = $data['checkout_request_id'] ?? null;
+        $pin = $data['pin'] ?? null;
+        if (!is_string($checkoutRequestId) || $checkoutRequestId === ''
+            || !is_string($pin) || !preg_match('/^\d{4,6}$/', $pin)) {
+            Response::error('Enter a 4- to 6-digit demo PIN and retry the payment.', 422);
+        }
+
+        $pdo = database();
+        $paymentStmt = $pdo->prepare('SELECT p.id, p.order_id, p.status, p.mpesa_receipt_number
+                                      FROM payments p JOIN orders o ON o.id = p.order_id
+                                      WHERE p.checkout_request_id = ? AND o.student_id = ?');
+        $paymentStmt->execute([$checkoutRequestId, $student['id']]);
+        $payment = $paymentStmt->fetch();
+        if (!$payment) Response::error('Demo payment not found.', 404);
+        if ($payment['status'] === 'successful') {
+            Response::success([
+                'order_id' => (int) $payment['order_id'],
+                'payment_status' => 'successful',
+                'receipt_number' => (string) $payment['mpesa_receipt_number'],
+            ], 'Demo payment was already completed.');
+        }
+        if ($payment['status'] !== 'pending') Response::error('This demo payment is no longer pending.', 409);
+
+        $receipt = 'SIM' . strtoupper(substr(bin2hex(random_bytes(5)), 0, 7));
+        $callback = [
+            'CheckoutRequestID' => $checkoutRequestId,
+            'ResultCode' => 0,
+            'ResultDesc' => 'Demo M-Pesa payment completed successfully.',
+            'CallbackMetadata' => [
+                'Item' => [
+                    ['Name' => 'MpesaReceiptNumber', 'Value' => $receipt],
+                ],
+            ],
+        ];
+        $callbackBody = json_encode(['Body' => ['stkCallback' => $callback]], JSON_THROW_ON_ERROR);
+        try {
+            $result = self::processCallback($callback, $callbackBody);
+        } catch (Throwable $e) {
+            error_log('Demo payment callback error: ' . $e->getMessage());
+            $message = env_value('APP_ENV', 'development') === 'development'
+                ? $e->getMessage()
+                : 'The demo payment could not be completed.';
+            Response::error($message, 500);
+        }
+        Response::success($result, 'Demo payment completed successfully.');
+    }
+
+    private static function processCallback(array $callback, string $body): array
+    {
         $pdo = database();
         try {
             $pdo->beginTransaction();
@@ -76,29 +165,38 @@ final class PaymentController
             $payment = $stmt->fetch();
             if (!$payment) {
                 $pdo->commit();
-                Response::json(['success' => true, 'message' => 'Unknown transaction acknowledged'], 200);
+                return ['message' => 'Unknown transaction acknowledged'];
             }
             if ($payment['status'] === 'successful') {
                 $pdo->commit();
-                Response::json(['success' => true, 'message' => 'Duplicate callback ignored'], 200);
+                return [
+                    'message' => 'Duplicate callback ignored',
+                    'order_id' => (int) $payment['order_id'],
+                    'payment_status' => 'successful',
+                    'receipt_number' => $payment['mpesa_receipt_number'],
+                ];
             }
 
             $resultCode = (int) ($callback['ResultCode'] ?? -1);
             $resultDesc = (string) ($callback['ResultDesc'] ?? 'Payment failed');
             $receipt = null;
             $items = $callback['CallbackMetadata']['Item'] ?? [];
-            foreach ($items as $item) {
-                if (($item['Name'] ?? '') === 'MpesaReceiptNumber') $receipt = (string) $item['Value'];
+            foreach (is_array($items) ? $items : [] as $item) {
+                if (is_array($item) && ($item['Name'] ?? '') === 'MpesaReceiptNumber') {
+                    $receipt = (string) ($item['Value'] ?? '');
+                }
             }
 
+            $qrTicket = null;
             if ($resultCode === 0) {
                 $pdo->prepare('UPDATE payments SET status = "successful", result_code = ?, result_desc = ?, mpesa_receipt_number = ? WHERE id = ?')
                     ->execute([$resultCode, $resultDesc, $receipt, $payment['id']]);
-                $pdo->prepare('UPDATE orders SET status = "awaiting_collection" WHERE id = ?')->execute([$payment['order_id']]);
+                $pdo->prepare('UPDATE orders SET status = "served" WHERE id = ?')->execute([$payment['order_id']]);
                 $orderStmt = $pdo->prepare('SELECT id, student_id, order_reference, total_amount FROM orders WHERE id = ?');
                 $orderStmt->execute([$payment['order_id']]);
                 $order = $orderStmt->fetch();
-                QrService::create($payment, $order);
+                if (!$order) throw new RuntimeException('The paid order could not be loaded.');
+                $qrTicket = QrService::create($payment, $order);
                 $pdo->prepare('INSERT INTO notifications (student_id, type, title, message) VALUES (?, "payment_success", "Payment successful", "Your M-Pesa payment was received and your pickup QR is ready.")')
                     ->execute([$payment['student_id']]);
                 $pdo->prepare('INSERT INTO notifications (student_id, type, title, message) VALUES (?, "qr_generated", "Pickup QR generated", "Your paid order ticket is ready for collection.")')
@@ -117,12 +215,41 @@ final class PaymentController
                            VALUES (?, ?, ?, ?, ?, ?)')
                 ->execute([$payment['id'], $transactionType, $receipt, $resultCode, $resultDesc, $body]);
             $pdo->commit();
-            Response::json(['success' => true, 'message' => 'Callback processed'], 200);
+            return [
+                'message' => 'Callback processed',
+                'order_id' => (int) $payment['order_id'],
+                'payment_status' => $resultCode === 0 ? 'successful' : 'failed',
+                'receipt_number' => $receipt,
+                'qr_ticket_id' => $qrTicket['ticket_id'] ?? null,
+            ];
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
-            error_log('Daraja callback error: ' . $e->getMessage());
-            Response::json(['success' => false, 'message' => 'Callback processing failed'], 500);
+            throw $e;
         }
+    }
+
+    private static function paymentMode(): string
+    {
+        $environment = strtolower(trim((string) env_value('MPESA_ENV', 'sandbox')));
+        if (in_array($environment, ['demo', 'sandbox'], true)) return 'demo';
+
+        $mode = strtolower(trim((string) env_value('MPESA_MODE', 'auto')));
+        if ($mode === 'demo') return 'demo';
+        if ($mode === 'live') return 'live';
+        if ($mode !== '' && $mode !== 'auto') {
+            throw new RuntimeException('MPESA_MODE must be set to auto, demo, or live.');
+        }
+
+        foreach ([
+            'MPESA_CONSUMER_KEY',
+            'MPESA_CONSUMER_SECRET',
+            'MPESA_SHORTCODE',
+            'MPESA_PASSKEY',
+            'MPESA_CALLBACK_URL',
+        ] as $key) {
+            if (trim((string) env_value($key, '')) === '') return 'demo';
+        }
+        return 'live';
     }
 
     public static function status(string $orderId): never

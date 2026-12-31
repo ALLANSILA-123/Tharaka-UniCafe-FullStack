@@ -76,7 +76,7 @@ export const ORDER_STATUS_META: Record<
     surfaceClass: 'bg-[#F0FDFA] dark:bg-[#0B2926]',
   },
   completed: {
-    label: 'Completed',
+    label: 'Collected',
     textClass: 'text-[#059669] dark:text-[#34D399]',
     dotClass: 'bg-[#059669] dark:bg-[#34D399]',
     surfaceClass: 'bg-[#ECFDF5] dark:bg-[#09281D]',

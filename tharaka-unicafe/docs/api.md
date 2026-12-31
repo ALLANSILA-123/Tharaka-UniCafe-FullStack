@@ -137,13 +137,39 @@ Create an order with server-calculated prices:
 }
 ```
 
-Configure `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`,
-`MPESA_PASSKEY`, and a public HTTPS callback URL before testing Daraja.
-Safaricom callbacks must be able to reach `MPESA_CALLBACK_URL`.
+Set `MPESA_MODE=demo` to simulate the STK Push flow without Safaricom
+credentials. In demo mode, the student confirms a 4–6 digit test PIN in the
+site; do not enter a real M-Pesa PIN. The backend generates a simulated
+receipt, processes the payment callback, marks the order ready for collection,
+and creates its active QR ticket. The confirmation request uses the student's
+session and CSRF token.
+
+`MPESA_ENV=demo` or `MPESA_ENV=sandbox` always selects the simulation.
+`MPESA_MODE=auto` (the default) also selects demo mode if any required Daraja
+credential is empty. To use live Daraja, set `MPESA_ENV=production` and
+`MPESA_MODE=live`, then configure
+`MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`,
+`MPESA_PASSKEY`, and a public HTTPS callback URL. Safaricom callbacks must be
+able to reach `MPESA_CALLBACK_URL`.
+
+In demo mode, the student confirms the simulated prompt through the same
+callback-processing endpoint with an authenticated session and CSRF token:
+
+```json
+{
+  "csrf_token": "TOKEN",
+  "demo_confirmation": true,
+  "checkout_request_id": "ws_CO_DEMO_...",
+  "pin": "1234"
+}
+```
+
+The demo PIN is validated and discarded; it is never stored. Demo confirmation
+returns the payment status, generated receipt, and QR ticket record ID.
 
 Endpoints:
 
-- `POST /api/payments/callback` (public Safaricom callback)
+- `POST /api/payments/callback` (public Daraja callback or authenticated demo confirmation)
 - `GET /api/payments/status/{order_id}`
 - `GET /api/payments/history`
 

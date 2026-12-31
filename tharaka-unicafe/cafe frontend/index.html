@@ -119,6 +119,40 @@
     </div>
   </div>
 
+  <div class="modal fade" id="demoMpesaModal" tabindex="-1" aria-labelledby="demoMpesaTitle" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header">
+          <div class="payment-brand"><span>M</span><div><strong id="demoMpesaTitle">M-Pesa Demo Prompt</strong><small>Tharaka UniCafe</small></div></div>
+          <button type="button" class="btn-close" id="demoMpesaClose" data-bs-dismiss="modal" aria-label="Close demo payment"></button>
+        </div>
+        <form id="demoMpesaForm">
+          <div class="modal-body">
+            <p class="mb-2 fw-semibold" id="demoMpesaPrompt">Enter M-Pesa PIN to pay KES 0 to Tharaka UniCafe</p>
+            <p class="text-muted small">Demo simulation only. Do not enter your real M-Pesa PIN; use any 4–6 digits to confirm this test payment.</p>
+            <label class="form-label" for="demoMpesaPin">Demo M-Pesa PIN</label>
+            <input id="demoMpesaPin" name="pin" type="password" class="form-control" inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" autocomplete="one-time-code" required>
+            <p class="text-danger small mt-2 mb-0" id="demoMpesaError" role="alert" hidden></p>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary" id="demoMpesaCancel" data-bs-dismiss="modal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="demoMpesaConfirm">Confirm Payment</button>
+          </div>
+        </form>
+        <section class="modal-body" id="demoPaymentReceipt" hidden>
+          <div class="text-center mb-3"><span class="stat-icon mx-auto mb-2"><i class="fa-solid fa-circle-check"></i></span><h2 class="h5 mb-1">Payment successful</h2><p class="text-muted small mb-0">Your pickup QR ticket is active.</p></div>
+          <dl class="payment-receipt-list mb-0">
+            <div><dt>Order</dt><dd id="demoReceiptOrder"></dd></div>
+            <div><dt>Amount paid</dt><dd id="demoReceiptAmount"></dd></div>
+            <div><dt>M-Pesa receipt</dt><dd id="demoReceiptNumber"></dd></div>
+            <div><dt>Pickup ticket</dt><dd id="demoReceiptTicket"></dd></div>
+          </dl>
+          <button type="button" class="btn btn-primary w-100 mt-3" id="demoReceiptViewOrders" data-page="orders" data-bs-dismiss="modal">View my orders</button>
+        </section>
+      </div>
+    </div>
+  </div>
+
   <div class="modal fade" id="pickupQrModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-sm">
       <div class="modal-content pickup-qr-modal">

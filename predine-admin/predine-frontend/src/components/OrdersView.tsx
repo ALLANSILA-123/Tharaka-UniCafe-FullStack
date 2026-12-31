@@ -79,7 +79,7 @@ const STATUS_TABS: { id: 'all' | OrderStatus; label: string }[] = [
   { id: 'pending', label: 'Pending' },
   { id: 'preparing', label: 'Preparing' },
   { id: 'ready', label: 'Ready' },
-  { id: 'completed', label: 'Completed' },
+  { id: 'completed', label: 'Collected' },
   { id: 'cancelled', label: 'Cancelled' },
 ];
 
