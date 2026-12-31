@@ -1,0 +1,9 @@
+node_modules/
+.env
+*.log
+.DS_Store
+Thumbs.db
+predine-admin/predine-backend/uploads/*
+!predine-admin/predine-backend/uploads/.gitkeep
+tharaka-unicafe/backend cafe/uploads/*
+!tharaka-unicafe/backend cafe/uploads/.gitkeep

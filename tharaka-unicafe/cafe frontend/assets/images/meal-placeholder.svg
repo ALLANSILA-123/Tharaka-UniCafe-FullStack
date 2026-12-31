@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" role="img" aria-label="Meal photo placeholder">
+  <defs>
+    <linearGradient id="background" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0" stop-color="#f4f1e8"/>
+      <stop offset="1" stop-color="#e4eee6"/>
+    </linearGradient>
+    <linearGradient id="plate" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset="1" stop-color="#e8ece8"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#background)"/>
+  <circle cx="320" cy="200" r="128" fill="#d9e3da"/>
+  <circle cx="320" cy="200" r="112" fill="url(#plate)" stroke="#c8d4ca" stroke-width="4"/>
+  <circle cx="320" cy="200" r="76" fill="#f3ead4"/>
+  <path d="M265 220c18-45 54-66 105-62-6 44-31 80-82 93-14-6-21-16-23-31Z" fill="#6b9b61"/>
+  <path d="M280 227c28-22 52-39 79-55" fill="none" stroke="#e8f0d7" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="355" cy="229" r="17" fill="#d88a55"/>
+  <circle cx="383" cy="203" r="13" fill="#e1ae5e"/>
+  <circle cx="342" cy="181" r="10" fill="#d8795b"/>
+</svg>

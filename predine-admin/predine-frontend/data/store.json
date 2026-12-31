@@ -1,0 +1,23 @@
+{
+  "operators": [
+    {
+      "name": "Dana Mercer",
+      "email": "dana.mercer@predine.ke",
+      "role": "Diner Administrator",
+      "location": "Main Cafeteria",
+      "passwordSalt": "aa47e57a9818257b7b556e2ce0860484",
+      "passwordHash": "e4aba5a8b6ff904e43ac35f09666348a72528bffb83739437c5c236d869815ca9dae59d015d161a53a3cdd9efc46272be4d9c7d484c54df97e1c604e8ca8f365"
+    },
+    {
+      "name": "Allan Sila",
+      "email": "allansila28@gmail.com",
+      "role": "Diner Administrator",
+      "location": "Main Cafeteria",
+      "passwordSalt": "a20477021da6cc593647ac1b19fc6bef",
+      "passwordHash": "0b8199df5ba90c509bb121c20ae5a32883cd66e60bdeaabb08fcc843d29d3977cbbdd6f9adcb5bf5dab85bbb0085cf04b4b37fea17adea98c4addbd6dbed4c01"
+    }
+  ],
+  "menuItems": [],
+  "orders": [],
+  "gateways": []
+}

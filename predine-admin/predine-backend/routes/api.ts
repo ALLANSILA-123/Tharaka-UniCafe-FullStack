@@ -1,0 +1,133 @@
+import express from 'express';
+import type { ErrorRequestHandler } from 'express';
+import helmet from 'helmet';
+import { rateLimit } from 'express-rate-limit';
+import {
+  getCorsOrigins,
+  getUploadsDirectory,
+  getUploadsPublicUrl,
+  isProduction,
+} from '../config/config';
+import { createAuthController } from '../controllers/authController';
+import { createGatewayController } from '../controllers/gatewayController';
+import { createMenuController } from '../controllers/menuController';
+import { createImageUploadController } from '../controllers/menuImageController';
+import { createOrderController } from '../controllers/orderController';
+import { createStudentController } from '../controllers/studentController';
+import { requireAuth } from '../middleware/auth';
+import { Store } from '../models/store';
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many sign-in attempts. Try again later.' },
+});
+
+const registrationLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many registration attempts. Try again later.' },
+});
+
+export async function createApi(storePath: string | undefined): Promise<{
+  router: express.Router;
+  uploadsDirectory: string;
+  close: () => Promise<void>;
+}> {
+  const router = express.Router();
+  const store = await Store.create(storePath);
+  const corsOrigins = getCorsOrigins();
+  const uploadsDirectory = getUploadsDirectory();
+  const uploadsPublicUrl = getUploadsPublicUrl();
+  const auth = createAuthController(store);
+  const menu = createMenuController(store);
+  const gateways = createGatewayController(store);
+  const orders = createOrderController(store);
+  const students = createStudentController(store);
+
+  router.use(helmet());
+  router.use(express.json({ limit: '100kb' }));
+  router.use((request, response, next) => {
+    const mutatingMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method);
+    const origin = request.get('origin');
+    if (isProduction() && mutatingMethod && origin && !corsOrigins.has(origin)) {
+      response.status(403).json({ error: 'Cross-origin requests are not allowed.' });
+      return;
+    }
+    next();
+  });
+  router.get('/health', async (_request, response) => {
+    try {
+      await store.ping();
+      response.json({ status: 'ok' });
+    } catch (error) {
+      console.error('PreDine database health check failed:', error);
+      response.status(503).json({ status: 'unavailable' });
+    }
+  });
+
+  router.post('/auth/register', registrationLimiter, auth.register);
+  router.post('/auth/login', loginLimiter, auth.login);
+  router.post('/auth/logout', auth.logout);
+  router.get('/auth/me', auth.me);
+  router.put('/auth/profile', requireAuth(store), auth.updateProfile);
+  router.post(
+    '/auth/profile/avatar',
+    requireAuth(store),
+    express.raw({ type: 'image/*', limit: '5mb' }),
+    createImageUploadController(uploadsDirectory, uploadsPublicUrl),
+  );
+
+  router.get('/bootstrap', requireAuth(store), async (_request, response, next) => {
+    try {
+    response.json({
+      menuItems: await store.getMenuItems(),
+      orders: await store.getOrders(),
+      students: await store.getStudents(),
+      gateways: store.data.gateways,
+    });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/menu-items', requireAuth(store), menu.create);
+  router.post(
+    '/menu-items/image',
+    requireAuth(store),
+    express.raw({ type: 'image/*', limit: '5mb' }),
+    createImageUploadController(uploadsDirectory, uploadsPublicUrl),
+  );
+  router.put('/menu-items/:id', requireAuth(store), menu.replace);
+  router.patch('/menu-items/:id', requireAuth(store), menu.update);
+  router.delete('/menu-items/:id', requireAuth(store), menu.remove);
+
+  router.put('/gateways/:id', requireAuth(store), gateways.update);
+  router.patch('/gateways/:id/test', requireAuth(store), gateways.test);
+  router.patch('/orders/:id/status', requireAuth(store), orders.updateStatus);
+
+  router.get('/students', requireAuth(store), students.list);
+  router.post('/students', requireAuth(store), students.create);
+  router.put('/students/:id', requireAuth(store), students.update);
+  router.delete('/students/:id', requireAuth(store), students.remove);
+
+  const handleErrors: ErrorRequestHandler = (error, _request, response, _next) => {
+    if (error instanceof SyntaxError && 'body' in error) {
+      response.status(400).json({ error: 'Request body must be valid JSON.' });
+      return;
+    }
+    if (typeof error === 'object' && error !== null && 'type' in error && error.type === 'entity.too.large') {
+      response.status(413).json({ error: 'Request body is too large.' });
+      return;
+    }
+    console.error('PreDine API error:', error);
+    response.status(500).json({ error: 'An unexpected server error occurred.' });
+  };
+  router.use(handleErrors);
+
+  return { router, uploadsDirectory, close: () => store.close() };
+}
