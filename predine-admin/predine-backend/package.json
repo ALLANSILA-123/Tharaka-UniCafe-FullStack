@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx watch index.ts",
     "start": "tsx index.ts",
-    "test": "tsx --test test/config.test.ts test/imageUpload.test.ts",
+    "test": "tsx --test test/config.test.ts test/imageUpload.test.ts test/qrTicket.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

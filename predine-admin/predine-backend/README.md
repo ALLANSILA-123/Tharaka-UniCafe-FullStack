@@ -25,15 +25,17 @@ production, no JSON file is imported unless `PREDINE_LEGACY_DATA_FILE` (or
 ## Production deployment
 
 Use Node.js 22.12 or newer and a managed MySQL instance. Create the database
-and a dedicated database user before deploying. Grant that user access only to
-the PreDine database, including `SELECT`, `INSERT`, `UPDATE`, `DELETE`,
-`CREATE`, `ALTER`, and `INDEX` for startup schema initialization. Do not use
-the MySQL `root` account.
+and a dedicated database user before deploying. Grant that user access to the
+PreDine database, including `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`,
+`ALTER`, and `INDEX` for startup schema initialization. The same account also
+needs the UniCafe table permissions described below. Do not use the MySQL
+`root` account.
 
 Configure these values in the hosting provider's secret/environment settings:
 
 - `NODE_ENV=production`
 - `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DATABASE`
+- `UNICAFE_DATABASE` when the UniCafe schema is not named `unicafe`.
 - `MYSQL_SSL=true`; set `MYSQL_SSL_CA` to the provider's trusted CA bundle path
   when it is not already in the Node.js trust store.
 - `INITIAL_ADMIN_NAME`, `INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_PASSWORD` for a
@@ -102,3 +104,17 @@ JPEG, PNG, or WebP request body (maximum 5 MB). The response contains an
 absolute `imageUrl`, which is saved to `unicafe.meals.image_url` with the menu
 item and served from `/uploads`. Data URLs/base64 are rejected; relative
 `/uploads/...` URLs are resolved to an absolute URL before saving.
+
+Authenticated `POST /api/qr-tickets/verify` accepts a QR `token` or an
+`order_reference`, atomically marks an eligible paid order and its active QR
+ticket as served, and records the verification in `unicafe.order_verifications`.
+The PreDine operator email's local part must match exactly (case-insensitive)
+one `unicafe.staff.username`; verification fails closed if there is no unique
+match. Grant the PreDine MySQL user `SELECT` on UniCafe's `staff`, `qr_tickets`,
+`orders`, `students`, `order_items`, and `meals` tables; `UPDATE` on `qr_tickets`
+and `orders`; and `INSERT` on `order_verifications`.
+
+The PreDine admin provides a **Launch Serving Counter** link that opens the
+authenticated, full-screen `/counter` page. The display accepts hands-free USB
+scanner input and automatically attempts webcam scanning; a successful scan
+shows the student's collection details and recent serving history.

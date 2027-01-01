@@ -1,0 +1,6 @@
+{
+  "name": "PreDine",
+  "description": "University cafeteria admin portal for menu management, daily sales tracking, student order fulfillment, multi-gateway checkout, and real-time analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
