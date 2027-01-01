@@ -245,7 +245,7 @@ export function createCafeOrderController(store: CafeStore, sessions: CafeSessio
       );
       const order = orders[0];
       if (!order) throw new CafeApiError('Order not found.', 422);
-      if (!['pending_payment', 'paid'].includes(String(order.status))) {
+      if (!['pending_payment', 'payment_failed', 'paid'].includes(String(order.status))) {
         throw new CafeApiError('This order cannot be cancelled.', 422);
       }
       const [items] = await connection.query<RowDataPacket[]>(

@@ -11,7 +11,7 @@ import {
   verifyCsrf,
   type CafeStore,
 } from '../services/cafeApiSupport';
-import { createCafeTicket, decryptCafeTicket } from '../services/cafeQrService';
+import { createCafeTicket, createCafeQrImage, decryptCafeTicket } from '../services/cafeQrService';
 
 interface OrderForPayment extends RowDataPacket {
   id: number;
@@ -507,7 +507,8 @@ export function createCafePaymentController(store: CafeStore, sessions: CafeSess
     const connection = await store.getConnection();
     try {
       const [rows] = await connection.query<RowDataPacket[]>(
-        `SELECT qt.id, qt.order_id, o.order_reference, qt.status, qt.expires_at, qt.served_at
+        `SELECT qt.id, qt.order_id, o.order_reference, o.status AS order_status,
+                qt.status, qt.expires_at, qt.served_at
          FROM ${ticketsTable} qt JOIN ${ordersTable} o ON o.id = qt.order_id
          WHERE qt.student_id = ? ORDER BY qt.created_at DESC`,
         [student.id],
@@ -548,6 +549,7 @@ export function createCafePaymentController(store: CafeStore, sessions: CafeSess
         order_id: Number(row.order_id),
         order_reference: row.order_reference,
         token,
+        qr_image: await createCafeQrImage(token),
         expires_at: row.expires_at,
       });
     } finally {

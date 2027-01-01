@@ -10,6 +10,7 @@ import { OrderDetailDrawer, OrdersView, ReceiptModal } from './components/Orders
 import { OverviewView } from './components/OverviewView';
 import { SalesView } from './components/SalesView';
 import { CounterView } from './components/CounterView';
+import { AdminAccountsView } from './components/AdminAccountsView';
 import { Sidebar } from './components/Sidebar';
 import { StudentsView } from './components/StudentsView';
 import { ToastStack } from './components/Toast';
@@ -34,6 +35,7 @@ import {
 import { api } from './api';
 
 const STORAGE_KEY_THEME = 'predine_theme';
+const STORAGE_KEY_ADMIN_TAB_SESSION = 'predine_admin_tab_session';
 
 interface BootstrapState {
   menuItems: MenuItem[];
@@ -88,6 +90,14 @@ export default function App() {
     let cancelled = false;
     void (async () => {
       try {
+        const tabSessionState = window.sessionStorage.getItem(STORAGE_KEY_ADMIN_TAB_SESSION);
+        const navigation = window.performance
+          .getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+        if (tabSessionState !== 'authenticated' || navigation?.type !== 'reload') {
+          window.sessionStorage.setItem(STORAGE_KEY_ADMIN_TAB_SESSION, 'login-required');
+          return;
+        }
+
         const authenticated = await api<AuthenticatedOperator>('/api/auth/me');
         if (cancelled) return;
         setOperator(authenticated);
@@ -99,7 +109,10 @@ export default function App() {
           setGateways(state.gateways);
         }
       } catch {
-        if (!cancelled) setOperator(null);
+        if (!cancelled) {
+          window.sessionStorage.setItem(STORAGE_KEY_ADMIN_TAB_SESSION, 'login-required');
+          setOperator(null);
+        }
       } finally {
         if (!cancelled) setBootstrapping(false);
       }
@@ -411,6 +424,7 @@ export default function App() {
     return (
       <AuthView
         onAuthenticated={(authenticated) => {
+          window.sessionStorage.setItem(STORAGE_KEY_ADMIN_TAB_SESSION, 'authenticated');
           setOperator(authenticated);
           void api<BootstrapState>('/api/bootstrap').then((state) => {
             setMenuItems(state.menuItems);
@@ -431,6 +445,7 @@ export default function App() {
         operator={operator}
         onUpdateOperator={setOperator}
         onSignOut={() => {
+          window.sessionStorage.setItem(STORAGE_KEY_ADMIN_TAB_SESSION, 'login-required');
           void api('/api/auth/logout', { method: 'POST' });
           setOperator(null);
         }}
@@ -451,6 +466,7 @@ export default function App() {
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onPrimaryAction={handlePrimaryAction}
           onSignOut={() => {
+            window.sessionStorage.setItem(STORAGE_KEY_ADMIN_TAB_SESSION, 'login-required');
             void api('/api/auth/logout', { method: 'POST' });
             setOperator(null);
           }}
@@ -528,6 +544,10 @@ export default function App() {
               onTestCharge={handleTestGateway}
               nowTs={nowTs}
             />
+          )}
+
+          {activeView === 'accounts' && operator.role === 'System Administrator' && (
+            <AdminAccountsView />
           )}
         </main>
       </div>

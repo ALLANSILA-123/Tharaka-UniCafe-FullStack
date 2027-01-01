@@ -9,6 +9,7 @@ import {
   isAllowedRequestOrigin,
   isProduction,
 } from '../config/config';
+import { createAdminAccountController } from '../controllers/adminAccountController';
 import { createAuthController } from '../controllers/authController';
 import { createGatewayController } from '../controllers/gatewayController';
 import { createMenuController } from '../controllers/menuController';
@@ -16,7 +17,7 @@ import { createImageUploadController } from '../controllers/menuImageController'
 import { createOrderController } from '../controllers/orderController';
 import { createQrTicketController } from '../controllers/qrTicketController';
 import { createStudentController } from '../controllers/studentController';
-import { requireAuth } from '../middleware/auth';
+import { requireAuth, requireSystemAdministrator } from '../middleware/auth';
 import { createCounterAuth } from '../middleware/counterAuth';
 import { Store } from '../models/store';
 import { createCafeApi } from './cafeApi';
@@ -57,6 +58,7 @@ export async function createApi(storePath: string | undefined): Promise<{
   const uploadsDirectory = getUploadsDirectory();
   const uploadsPublicUrl = getUploadsPublicUrl();
   const auth = createAuthController(store);
+  const adminAccounts = createAdminAccountController(store);
   const menu = createMenuController(store);
   const gateways = createGatewayController(store);
   const orders = createOrderController(store);
@@ -95,6 +97,20 @@ export async function createApi(storePath: string | undefined): Promise<{
   router.get('/counter/session', counterAuth.checkSession);
   router.post('/counter/logout', counterAuth.logout);
   router.put('/auth/profile', requireAuth(store), auth.updateProfile);
+  router.get('/admin-accounts', requireAuth(store), requireSystemAdministrator(), adminAccounts.list);
+  router.post('/admin-accounts', requireAuth(store), requireSystemAdministrator(), adminAccounts.create);
+  router.patch(
+    '/admin-accounts/:email/status',
+    requireAuth(store),
+    requireSystemAdministrator(),
+    adminAccounts.setStatus,
+  );
+  router.put(
+    '/admin-accounts/:email/password',
+    requireAuth(store),
+    requireSystemAdministrator(),
+    adminAccounts.resetPassword,
+  );
   router.post(
     '/auth/profile/avatar',
     requireAuth(store),

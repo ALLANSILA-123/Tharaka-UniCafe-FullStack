@@ -19,6 +19,7 @@ const VIEW_TITLES: Record<NavView, string> = {
   students: 'Student Accounts',
   sales: 'Daily Sales Ledger',
   gateways: 'Payment Gateways',
+  accounts: 'Admin Accounts',
 };
 
 const VIEW_ACTIONS: Partial<Record<NavView, string>> = {

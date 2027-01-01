@@ -14,7 +14,12 @@ import type {
   PaymentGatewayId,
   PaymentGateway,
 } from '../../predine-frontend/src/types';
-import { getMySqlConfig, getUnicafeDatabaseName, isProduction } from '../config/config';
+import {
+  getMySqlConfig,
+  getSystemAdministratorEmail,
+  getUnicafeDatabaseName,
+  isProduction,
+} from '../config/config';
 
 export interface StoredOperator extends AuthenticatedOperator {
   passwordSalt: string;
@@ -34,6 +39,34 @@ export interface StudentFields {
   fullName: string;
   email: string;
   phone: string | null;
+}
+
+export function ensureSystemAdministrator(
+  operators: StoredOperator[],
+  configuredEmail?: string,
+): boolean {
+  if (operators.some((operator) => operator.role === 'System Administrator' && operator.isActive)) {
+    return false;
+  }
+
+  const initialAdministrator = configuredEmail
+    ? operators.find((operator) => operator.email.toLowerCase() === configuredEmail)
+    : operators.find((operator) => operator.isActive);
+  if (!initialAdministrator) {
+    throw new Error(
+      configuredEmail
+        ? `SYSTEM_ADMIN_EMAIL does not match an operator account: ${configuredEmail}`
+        : 'No active administrator account is available to become the system administrator.',
+    );
+  }
+  initialAdministrator.role = 'System Administrator';
+  initialAdministrator.isActive = true;
+  for (const operator of operators) {
+    if (operator !== initialAdministrator && operator.role === 'System Administrator') {
+      operator.role = 'Diner Administrator';
+    }
+  }
+  return true;
 }
 
 export class StudentNotFoundError extends Error {
@@ -147,10 +180,18 @@ export class Store {
         profile_color VARCHAR(7) NOT NULL DEFAULT '#EEF2F6',
         password_salt CHAR(32) NOT NULL,
         password_hash CHAR(128) NOT NULL,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
       )
     `);
+    const [operatorColumns] = await this.pool.query<RowDataPacket[]>(
+      `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'operators'`,
+    );
+    if (!operatorColumns.some((row) => row.COLUMN_NAME === 'is_active')) {
+      await this.pool.query('ALTER TABLE operators ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE');
+    }
     const [appStateColumns] = await this.pool.query<RowDataPacket[]>(
       `SELECT COLUMN_NAME FROM information_schema.COLUMNS
        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'app_state'`,
@@ -199,7 +240,7 @@ export class Store {
       Object.assign(this.data, await this.loadLegacyData());
     }
     const [operatorRows] = await this.pool.query<RowDataPacket[]>(
-      'SELECT name, email, role, location, institution_name, avatar_url, profile_color, password_salt, password_hash FROM operators ORDER BY id',
+      'SELECT name, email, role, location, institution_name, avatar_url, profile_color, password_salt, password_hash, is_active FROM operators ORDER BY id',
     );
     if (operatorRows.length > 0) {
       this.data.operators = operatorRows.map((row) => this.operatorFromRow(row));
@@ -207,6 +248,7 @@ export class Store {
       this.data.operators = this.normalizeOperators(this.data.operators);
       shouldSaveState = true;
     }
+    if (this.ensureSystemAdministrator()) shouldSaveState = true;
     if (shouldSaveState) await this.save();
     await this.rejectDemoCredentials();
 
@@ -242,8 +284,10 @@ export class Store {
   private normalizeOperators(operators: StoredOperator[]): StoredOperator[] {
     return operators.map((operator) => ({
       ...operator,
+      role: operator.role === 'System Administrator' ? 'System Administrator' : 'Diner Administrator',
       institutionName: operator.institutionName || operator.location || 'Main Cafeteria',
       avatarUrl: operator.avatarUrl || undefined,
+      isActive: operator.isActive !== false,
     }));
   }
 
@@ -251,14 +295,19 @@ export class Store {
     return {
       name: String(row.name),
       email: String(row.email),
-      role: 'Diner Administrator',
+      role: row.role === 'System Administrator' ? 'System Administrator' : 'Diner Administrator',
       location: 'Main Cafeteria',
       institutionName: String(row.institution_name),
       avatarUrl: row.avatar_url ? String(row.avatar_url) : undefined,
       profileColor: String(row.profile_color || '#EEF2F6'),
       passwordSalt: String(row.password_salt),
       passwordHash: String(row.password_hash),
+      isActive: Boolean(row.is_active),
     };
+  }
+
+  private ensureSystemAdministrator(): boolean {
+    return ensureSystemAdministrator(this.data.operators, getSystemAdministratorEmail());
   }
 
   private parseJson<T>(value: unknown, fallback: T): T {
@@ -302,9 +351,10 @@ export class Store {
         operators: [{
           name,
           email,
-          role: 'Diner Administrator',
+          role: 'System Administrator',
           location: 'Main Cafeteria',
           institutionName,
+          isActive: true,
           ...(await createPasswordCredentials(password)),
         }],
         menuItems: [],
@@ -316,9 +366,10 @@ export class Store {
       operators: [{
         name: 'Dana Mercer',
         email: 'dana.mercer@predine.ke',
-        role: 'Diner Administrator',
+        role: 'System Administrator',
         location: 'Main Cafeteria',
         institutionName: 'Main Cafeteria',
+        isActive: true,
         ...(await createPasswordCredentials('PreDine@2026')),
       }],
       menuItems: [],
@@ -345,8 +396,8 @@ export class Store {
       for (const operator of this.data.operators) {
         await connection.query(`
           INSERT INTO operators
-            (name, email, role, location, institution_name, avatar_url, profile_color, password_salt, password_hash)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (name, email, role, location, institution_name, avatar_url, profile_color, password_salt, password_hash, is_active)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `, [
           operator.name,
           operator.email,
@@ -357,6 +408,7 @@ export class Store {
           operator.profileColor ?? '#EEF2F6',
           operator.passwordSalt,
           operator.passwordHash,
+          operator.isActive,
         ]);
       }
       await connection.commit();
@@ -819,11 +871,20 @@ export class Store {
     this.sessions.delete(token);
   }
 
+  async deleteSessionsForEmail(email: string): Promise<void> {
+    await this.pool.query('DELETE FROM sessions WHERE LOWER(email) = LOWER(?)', [email]);
+    for (const [token, sessionEmail] of this.sessions) {
+      if (sessionEmail.toLowerCase() === email.toLowerCase()) this.sessions.delete(token);
+    }
+  }
+
   getOperatorForSession(token: string | undefined): StoredOperator | undefined {
     const email = token ? this.sessions.get(token) : undefined;
-    return email
-      ? this.data.operators.find((operator) => operator.email.toLowerCase() === email.toLowerCase())
-      : undefined;
+    if (!email) return undefined;
+    const operator = this.data.operators.find(
+      (item) => item.email.toLowerCase() === email.toLowerCase(),
+    );
+    return operator?.isActive ? operator : undefined;
   }
 
   async updateSessionEmail(oldEmail: string, newEmail: string): Promise<void> {

@@ -36,6 +36,7 @@ export function publicOperator(operator: StoredOperator): AuthenticatedOperator 
     name: operator.name,
     email: operator.email,
     role: operator.role,
+    isActive: operator.isActive,
     location: operator.location,
     institutionName: operator.institutionName,
     avatarUrl: operator.avatarUrl,
@@ -51,6 +52,17 @@ export function requireAuth(store: Store): RequestHandler {
       return;
     }
     response.locals.operator = operator;
+    next();
+  };
+}
+
+export function requireSystemAdministrator(): RequestHandler {
+  return (_request, response, next) => {
+    const operator = response.locals.operator as StoredOperator | undefined;
+    if (operator?.role !== 'System Administrator') {
+      response.status(403).json({ error: 'System administrator access is required.' });
+      return;
+    }
     next();
   };
 }

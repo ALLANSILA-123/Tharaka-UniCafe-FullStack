@@ -98,18 +98,18 @@ export function createCounterAuth(store: Store) {
   };
 
   const requireOperatorOrCounter: RequestHandler = (request, response, next) => {
+    if (sessionExpiresAt(request) !== undefined) {
+      response.locals.counterStaffUsername = process.env.COUNTER_STAFF_USERNAME?.trim() || 'counter';
+      next();
+      return;
+    }
     const operator = getSessionOperator(store, request);
     if (operator) {
       response.locals.operator = operator;
       next();
       return;
     }
-    if (sessionExpiresAt(request) === undefined) {
-      response.status(401).json({ error: 'Sign in or unlock the Serving Counter.' });
-      return;
-    }
-    response.locals.counterStaffUsername = process.env.COUNTER_STAFF_USERNAME?.trim() || 'counter';
-    next();
+    response.status(401).json({ error: 'Sign in or unlock the Serving Counter.' });
   };
 
   return { authenticate, checkSession, logout, requireOperatorOrCounter };

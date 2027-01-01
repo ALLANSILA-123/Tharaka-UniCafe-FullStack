@@ -4,6 +4,7 @@ import {
   getMySqlConfig,
   getCorsOrigins,
   getPort,
+  getSystemAdministratorEmail,
   getStorePath,
   getTrustProxyHops,
   isAllowedRequestOrigin,
@@ -43,6 +44,15 @@ test('production public registration is disabled unless explicitly enabled', () 
   assert.equal(isPublicRegistrationEnabled(), false);
   process.env.ALLOW_PUBLIC_REGISTRATION = 'true';
   assert.equal(isPublicRegistrationEnabled(), true);
+});
+
+test('system administrator bootstrap email is normalized and validated', () => {
+  process.env.SYSTEM_ADMIN_EMAIL = ' Owner@Example.Test ';
+  assert.equal(getSystemAdministratorEmail(), 'owner@example.test');
+  process.env.SYSTEM_ADMIN_EMAIL = 'not-an-email';
+  assert.throws(() => getSystemAdministratorEmail(), /SYSTEM_ADMIN_EMAIL must be a valid email address/);
+  delete process.env.SYSTEM_ADMIN_EMAIL;
+  assert.equal(getSystemAdministratorEmail(), undefined);
 });
 
 test('production does not import the implicit local JSON data file', () => {

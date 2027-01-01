@@ -45,6 +45,15 @@ export function isPublicRegistrationEnabled(): boolean {
   return !isProduction() || process.env.ALLOW_PUBLIC_REGISTRATION === 'true';
 }
 
+export function getSystemAdministratorEmail(): string | undefined {
+  const email = process.env.SYSTEM_ADMIN_EMAIL?.trim().toLowerCase();
+  if (!email) return undefined;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 255) {
+    throw new Error('SYSTEM_ADMIN_EMAIL must be a valid email address.');
+  }
+  return email;
+}
+
 export function getStorePath(): string | undefined {
   const configuredPath = process.env.PREDINE_LEGACY_DATA_FILE || process.env.PREDINE_DATA_FILE;
   if (configuredPath) return path.resolve(configuredPath);

@@ -1,10 +1,15 @@
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
+import QRCode from 'qrcode';
 import type sodiumModule from 'libsodium-wrappers';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import type { CafeStore } from './cafeApiSupport';
 
 const sodium = createRequire(import.meta.url)('libsodium-wrappers') as typeof sodiumModule;
+
+export function createCafeQrImage(token: string): Promise<string> {
+  return QRCode.toDataURL(token, { errorCorrectionLevel: 'M', margin: 2, width: 280 });
+}
 
 interface TicketRow extends RowDataPacket {
   id: number;

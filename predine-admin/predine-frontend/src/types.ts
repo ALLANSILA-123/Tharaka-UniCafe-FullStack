@@ -4,14 +4,16 @@ export type NavView =
   | 'menu'
   | 'students'
   | 'sales'
-  | 'gateways';
+  | 'gateways'
+  | 'accounts';
 
 export type DiningHall = 'Main Cafeteria';
 
 export interface AuthenticatedOperator {
   name: string;
   email: string;
-  role: 'Diner Administrator';
+  role: 'System Administrator' | 'Diner Administrator';
+  isActive: boolean;
   location: DiningHall;
   institutionName: string;
   avatarUrl?: string;

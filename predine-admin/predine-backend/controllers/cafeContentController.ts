@@ -17,10 +17,18 @@ function queryValue(value: unknown): string {
 }
 
 export function createCafeContentController(store: CafeStore, sessions: CafeSessions) {
+  const availableStock = `m.stock + COALESCE((
+    SELECT SUM(oi.quantity)
+    FROM ${store.unicafeTable('order_items')} oi
+    JOIN ${store.unicafeTable('orders')} o ON o.id = oi.order_id
+    WHERE oi.meal_id = m.id AND o.status IN ('pending_payment', 'payment_failed')
+  ), 0)`;
+
   const meals = asyncRoute(async (request: Request, response: Response) => {
     const category = queryValue(request.query.category);
     const search = queryValue(request.query.search);
-    let sql = `SELECT m.id, m.name, m.description, m.price, m.image_url, m.stock, m.available,
+    let sql = `SELECT m.id, m.name, m.description, m.price, m.image_url,
+                      ${availableStock} AS stock, m.available,
                       c.name AS category
                FROM ${store.unicafeTable('meals')} m
                JOIN ${store.unicafeTable('meal_categories')} c ON c.id = m.category_id
@@ -52,7 +60,8 @@ export function createCafeContentController(store: CafeStore, sessions: CafeSess
     const connection = await store.getConnection();
     try {
       const [rows] = await connection.query<RowDataPacket[]>(
-        `SELECT m.id, m.name, m.description, m.price, m.image_url, m.stock, m.available,
+        `SELECT m.id, m.name, m.description, m.price, m.image_url,
+                ${availableStock} AS stock, m.available,
                 c.name AS category
          FROM ${store.unicafeTable('meals')} m
          JOIN ${store.unicafeTable('meal_categories')} c ON c.id = m.category_id

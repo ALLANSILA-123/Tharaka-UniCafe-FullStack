@@ -47,6 +47,7 @@ const NAV_ITEMS: {
   { id: 'students', label: 'Students', Icon: UsersRound },
   { id: 'sales', label: 'Daily Sales', Icon: BarChart3 },
   { id: 'gateways', label: 'Gateways', Icon: CreditCard },
+  { id: 'accounts', label: 'Admin Accounts', Icon: ShieldCheck },
 ];
 
 export function Sidebar({
@@ -213,7 +214,8 @@ export function Sidebar({
 
       {/* Navigation Links */}
       <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto px-3 py-2 space-y-1">
-        {NAV_ITEMS.map(({ id, label, Icon }) => {
+        {NAV_ITEMS.filter(({ id }) => id !== 'accounts' || operator.role === 'System Administrator')
+          .map(({ id, label, Icon }) => {
           const isActive = activeView === id;
           const count =
             id === 'orders' ? openOrdersCount : id === 'menu' ? lowStockCount : 0;
@@ -261,7 +263,7 @@ export function Sidebar({
               )}
             </button>
           );
-        })}
+          })}
       </nav>
 
       {/* Bottom Controls & Account */}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
-import { AlertTriangle, CheckCircle2, ScanLine, Utensils } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, LogOut, ScanLine, Utensils } from 'lucide-react';
 import { ApiError, api } from '../api';
 
 interface ServedOrder {
@@ -70,18 +70,31 @@ function orderedItems(items: ServedOrder['items']): string {
   return items.map((item) => `${item.quantity}x ${item.name}`).join(', ');
 }
 
+function warningTitle(code: string): string {
+  if (code === 'USED') return 'ALREADY USED';
+  if (code === 'EXPIRED') return 'TICKET EXPIRED';
+  if (code === 'UNPAID') return 'PAYMENT NOT CONFIRMED';
+  if (code === 'STAFF_NOT_MAPPED') return 'COUNTER NOT LINKED';
+  if (code === 'INVALID') return 'INVALID TICKET';
+  return 'VERIFICATION FAILED';
+}
+
 export function CounterView() {
   const [counterAuthorized, setCounterAuthorized] = useState(false);
   const [checkingCounterSession, setCheckingCounterSession] = useState(true);
   const [counterPin, setCounterPin] = useState('');
   const [counterAuthError, setCounterAuthError] = useState('');
   const [authenticatingCounter, setAuthenticatingCounter] = useState(false);
+  const [lockingCounter, setLockingCounter] = useState(false);
   const [display, setDisplay] = useState<DisplayState>({ type: 'idle' });
   const [recentOrders, setRecentOrders] = useState<RecentOrder[]>([]);
   const [cameraStatus, setCameraStatus] = useState('Starting optional camera scanner…');
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraRetryCount, setCameraRetryCount] = useState(0);
+  const [manualToken, setManualToken] = useState('');
   const [pendingCount, setPendingCount] = useState(0);
   const scanInputRef = useRef<HTMLInputElement>(null);
+  const manualInputRef = useRef<HTMLInputElement>(null);
   const sequenceRef = useRef(0);
   const timeoutRef = useRef<number | null>(null);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
@@ -125,6 +138,7 @@ export function CounterView() {
       });
       setCounterAuthorized(true);
       setCounterPin('');
+      setCounterAuthError('');
     } catch (error) {
       setCounterAuthError(error instanceof Error ? error.message : 'Could not unlock the serving counter.');
     } finally {
@@ -132,13 +146,37 @@ export function CounterView() {
     }
   };
 
+  const lockCounter = async () => {
+    setLockingCounter(true);
+    setCounterAuthError('');
+    try {
+      await api('/api/counter/logout', { method: 'POST' });
+      setCounterAuthorized(false);
+      setCounterPin('');
+      setRecentOrders([]);
+      setDisplay({ type: 'idle' });
+      setPendingCount(0);
+      setManualToken('');
+      setCameraActive(false);
+      setCameraStatus('Camera stopped · USB scanner ready');
+    } catch (error) {
+      setCounterAuthError(error instanceof Error ? error.message : 'Could not lock the Serving Counter.');
+    } finally {
+      setLockingCounter(false);
+    }
+  };
+
   const focusScannerInput = useCallback(() => {
-    if (counterAuthorized && document.visibilityState === 'visible') {
+    if (
+      counterAuthorized
+      && document.visibilityState === 'visible'
+      && document.activeElement !== manualInputRef.current
+    ) {
       scanInputRef.current?.focus({ preventScroll: true });
     }
   }, [counterAuthorized]);
 
-  const queueVerification = useCallback((rawToken: string, source: 'camera' | 'usb') => {
+  const queueVerification = useCallback((rawToken: string, source: 'camera' | 'usb' | 'manual') => {
     if (!counterAuthorized) return;
     const token = rawToken.trim();
     if (!token || token.length > 512) return;
@@ -206,7 +244,9 @@ export function CounterView() {
         }
         if (id === sequenceRef.current) {
           const code = error instanceof ApiError ? error.code ?? 'ERROR' : 'ERROR';
-          const message = error instanceof Error ? error.message : 'Ticket verification failed.';
+          const message = code === 'STAFF_NOT_MAPPED'
+            ? 'Link this counter to exactly one UniCafe staff username using COUNTER_STAFF_USERNAME.'
+            : error instanceof Error ? error.message : 'Ticket verification failed.';
           playTone(audioContextRef, 'error');
           setDisplay({ type: 'warning', id, code, message });
           timeoutRef.current = window.setTimeout(() => {
@@ -223,7 +263,11 @@ export function CounterView() {
   useEffect(() => {
     if (!counterAuthorized) return;
     focusScannerInput();
-    const refocus = () => focusScannerInput();
+    const refocus = (event?: Event) => {
+      const target = event?.target;
+      if (target instanceof Element && target.closest('[data-manual-entry]')) return;
+      focusScannerInput();
+    };
     window.addEventListener('focus', refocus);
     document.addEventListener('click', refocus);
     const keepFocused = window.setInterval(refocus, 1500);
@@ -301,7 +345,7 @@ export function CounterView() {
       audioContextRef.current = null;
       void audioContext?.close();
     };
-  }, [counterAuthorized, queueVerification]);
+  }, [cameraRetryCount, counterAuthorized, queueVerification]);
 
   const handleScannerKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter') return;
@@ -310,6 +354,16 @@ export function CounterView() {
     const token = input.value;
     input.value = '';
     queueVerification(token, 'usb');
+  };
+
+  const handleManualVerification = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const token = manualToken.trim();
+    if (!token) return;
+    queueVerification(token, 'manual');
+    setManualToken('');
+    manualInputRef.current?.blur();
+    focusScannerInput();
   };
 
   const isWarning = display.type === 'warning';
@@ -333,7 +387,9 @@ export function CounterView() {
           <div className="mb-6 text-center">
             <Utensils className="mx-auto mb-4 h-10 w-10 text-emerald-300" />
             <h1 className="font-display text-2xl font-black">SERVING COUNTER</h1>
-            <p className="mt-2 text-sm text-white/55">Enter the 4-digit Counter PIN to unlock this terminal.</p>
+            <p className="mt-2 text-sm text-white/55">
+              Enter the four-digit server Counter PIN (COUNTER_PIN) to unlock this collection station.
+            </p>
           </div>
           <label htmlFor="counter-pin" className="mb-2 block text-xs font-bold uppercase tracking-wider text-white/65">
             Counter PIN
@@ -396,13 +452,36 @@ export function CounterView() {
             <p className="text-[11px] text-emerald-100/60">Tharaka UniCafe · Hands-free collection</p>
           </div>
         </div>
-        <div className="flex items-center gap-2 text-right">
-          <span className={`h-2.5 w-2.5 rounded-full ${cameraActive ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-          <span className="hidden text-xs text-white/65 sm:inline">{cameraStatus}</span>
+        <div className="flex items-center gap-3 text-right">
+          {counterAuthError && (
+            <p className="hidden max-w-64 text-xs text-red-300 lg:block" role="alert">
+              {counterAuthError}
+            </p>
+          )}
+          <div className="flex items-center gap-2">
+            <span className={`h-2.5 w-2.5 rounded-full ${cameraActive ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+            <span className="hidden text-xs text-white/65 sm:inline">{cameraStatus}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void lockCounter()}
+            disabled={lockingCounter}
+            className="flex h-9 items-center gap-2 rounded-lg border border-white/15 px-3 text-xs font-semibold text-white/75 hover:bg-white/10 disabled:cursor-wait disabled:opacity-50"
+            aria-label="Lock Serving Counter"
+          >
+            <LogOut className="h-4 w-4" />
+            <span className="hidden sm:inline">{lockingCounter ? 'Locking…' : 'Lock counter'}</span>
+          </button>
         </div>
       </header>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,7fr)_minmax(18rem,3fr)]">
+      {counterAuthError && (
+        <p className="border-b border-red-400/20 bg-red-950 px-5 py-2 text-center text-xs text-red-200 lg:hidden" role="alert">
+          {counterAuthError}
+        </p>
+      )}
+
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-cols-[minmax(0,7fr)_minmax(18rem,3fr)] lg:grid-rows-1">
         <section
           className={`relative flex min-h-0 flex-col justify-center overflow-hidden px-6 py-8 transition-colors duration-300 sm:px-10 lg:px-14 ${
             isWarning ? 'bg-red-950' : activeOrder ? 'bg-emerald-950' : 'bg-[#0B1712]'
@@ -420,7 +499,9 @@ export function CounterView() {
                 <br />
                 <span className="text-emerald-300">UNDER THE SCANNER</span>
               </h2>
-              <p className="mt-6 text-lg text-white/55 sm:text-2xl">Your collection will be confirmed here automatically.</p>
+              <p className="mt-6 text-lg text-white/55 sm:text-2xl">
+                Scan a paid pickup QR with the camera or USB scanner, or enter its order reference manually.
+              </p>
               <p className="mt-10 rounded-full border border-white/10 px-5 py-2 text-xs text-white/45">
                 {pendingCount ? `Checking ${pendingCount} ticket${pendingCount === 1 ? '' : 's'}…` : 'Ready to scan'}
               </p>
@@ -467,7 +548,7 @@ export function CounterView() {
               <AlertTriangle className="mx-auto mb-7 h-20 w-20 text-red-300 sm:h-28 sm:w-28" />
               <p className="mb-3 text-sm font-black uppercase tracking-[0.3em] text-red-200">Ticket rejected</p>
               <h2 className="font-display text-4xl font-black leading-tight sm:text-6xl lg:text-7xl">
-                {display.code === 'USED' ? 'ALREADY USED' : 'INVALID TICKET'}
+                {warningTitle(display.code)}
               </h2>
               <p className="mx-auto mt-5 max-w-3xl break-words text-xl font-bold text-red-100 sm:text-3xl">
                 {display.message}
@@ -480,6 +561,40 @@ export function CounterView() {
         </section>
 
         <aside className="flex min-h-0 flex-col border-t border-white/10 bg-[#101D18] px-4 py-5 sm:px-6 lg:border-l lg:border-t-0">
+          <form
+            onSubmit={handleManualVerification}
+            data-manual-entry
+            className="mb-5 rounded-xl border border-white/10 bg-white/[0.03] p-3"
+          >
+            <label htmlFor="counter-manual-token" className="mb-2 block text-[10px] font-bold uppercase tracking-[0.16em] text-white/55">
+              Manual ticket / order reference
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="counter-manual-token"
+                ref={manualInputRef}
+                value={manualToken}
+                onChange={(event) => setManualToken(event.target.value.slice(0, 512))}
+                maxLength={512}
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                placeholder="Paste QR value or enter order reference"
+                className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/25 px-3 py-2 text-sm text-white placeholder:text-white/30 focus:border-emerald-300 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!manualToken.trim() || pendingCount >= 10}
+                className="rounded-lg bg-emerald-400 px-3 py-2 text-xs font-bold text-[#08120F] hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Verify
+              </button>
+            </div>
+            <p className="mt-2 text-[10px] leading-relaxed text-white/35">
+              Manual entry works when a camera or USB scanner is unavailable.
+            </p>
+          </form>
+
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-sm font-black uppercase tracking-[0.22em] text-white/75">Recently served</h2>
             <span className="rounded-full bg-white/10 px-2.5 py-1 font-mono text-xs text-white/55">{recentOrders.length}/4</span>
@@ -511,6 +626,19 @@ export function CounterView() {
             <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-white/35">Optional camera scanner</p>
             <div id="counter-camera-reader" className="max-h-40 overflow-hidden rounded-lg bg-black/30 [&_video]:max-h-40 [&_video]:object-cover" />
             <p className="mt-2 text-[11px] leading-relaxed text-white/40">{cameraStatus}</p>
+            {!cameraActive && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCameraStatus('Starting camera…');
+                  setCameraRetryCount((count) => count + 1);
+                }}
+                disabled={cameraStatus.startsWith('Starting')}
+                className="mt-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-white/65 hover:bg-white/10 disabled:cursor-wait disabled:opacity-40"
+              >
+                Retry camera
+              </button>
+            )}
           </div>
         </aside>
       </div>

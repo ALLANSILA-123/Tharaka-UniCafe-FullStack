@@ -56,6 +56,7 @@ export function createAuthController(store: Store) {
       role: 'Diner Administrator',
       location: 'Main Cafeteria',
       institutionName,
+      isActive: true,
       ...await createPasswordCredentials(password),
     };
     store.data.operators.push(operator);
@@ -72,7 +73,7 @@ export function createAuthController(store: Store) {
     const email = String(request.body?.email || '').trim().toLowerCase();
     const password = String(request.body?.password || '');
     const operator = store.data.operators.find((item) => item.email.toLowerCase() === email);
-    if (!operator || !await verifyPassword(password, operator)) {
+    if (!operator?.isActive || !await verifyPassword(password, operator)) {
       response.status(401).json({ error: 'Invalid email or password.' });
       return;
     }

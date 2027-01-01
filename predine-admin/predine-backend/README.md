@@ -22,6 +22,24 @@ On first local startup, the app seeds the demo administrator:
 `dana.mercer@predine.ke` / `PreDine@2026`. Do not use this account in production.
 Public registration is available in development.
 
+## Administrator accounts
+
+Sign in as the **System Administrator** and open **Admin Accounts** in the
+sidebar to create diner administrator accounts, reset their passwords, or
+disable/enable access. New accounts do not receive system-administrator
+privileges. Disabling an account signs out its existing sessions; password
+resets do the same. The system administrator manages their own password from
+their Profile.
+
+On a new production database, the account configured with
+`INITIAL_ADMIN_NAME`, `INITIAL_ADMIN_EMAIL`, and `INITIAL_ADMIN_PASSWORD`
+becomes the System Administrator. When upgrading an existing database with no
+System Administrator, the first active account is promoted automatically.
+Set `SYSTEM_ADMIN_EMAIL` before startup if a different existing account should
+be promoted; the setting is used only while no active System Administrator
+exists. Public self-registration stays disabled by default; do not enable it
+just to create staff accounts.
+
 Existing JSON data is imported only when the MySQL `app_state` table is empty.
 In development, standalone mode defaults to `predine-backend/data/store.json`
 and the frontend server defaults to `predine-frontend/data/store.json`. In
@@ -51,6 +69,8 @@ Configure these values in the hosting provider's secret/environment settings:
   values are only used when initializing the first application state.
 - `INITIAL_ADMIN_INSTITUTION` for the brand-new administrator profile; it
   defaults to `Main Cafeteria`.
+- `SYSTEM_ADMIN_EMAIL` only when designating a specific existing account as
+  the initial System Administrator during an upgrade.
 - `ALLOW_PUBLIC_REGISTRATION=false` (the production default)
 - `TRUST_PROXY_HOPS=1` only when there is exactly one trusted reverse proxy in
   front of the app; otherwise leave it at `0`.
@@ -65,7 +85,8 @@ Configure these values in the hosting provider's secret/environment settings:
   development, the legacy fallback key is used; production requires a key.
 - M-Pesa settings (`MPESA_MODE`, `MPESA_ENV`, consumer credentials, shortcode,
   passkey, and `MPESA_CALLBACK_URL`) when live payments are enabled. The
-  callback URL must be publicly reachable at `/api/payments/callback`.
+  callback URL must be publicly reachable at `/api/payments/callback`. Demo
+  mode uses an in-page test PIN and does not send an M-Pesa prompt to a phone.
 - `CAFE_FRONTEND_DIR`, `PREDINE_FRONTEND_DIST`, and
   `LEGACY_CAFE_UPLOADS_DIR` when the bundled frontend or legacy upload folders
   are not at their default repository-relative paths.
@@ -92,7 +113,13 @@ HttpOnly same-origin cookie with a session-bound CSRF token. Passwords are
 verified with `bcryptjs`, including existing PHP `$2y$` hashes, and new hashes
 remain PHP-compatible. Paid orders transition to `awaiting_collection`, with
 an active 12-hour QR ticket, until the existing atomic counter verification
-marks them served.
+marks them served. Student meal stock includes quantities reserved by pending
+or failed-payment orders, so the displayed portion count drops only after
+payment succeeds; cancelling an unpaid or failed-payment order releases its
+reservation. The student app loads active tickets into **My Orders** and
+renders the current pickup QR locally from its encrypted token. When several
+paid orders are awaiting collection, students can move between their pickup
+passes without losing the selected order on refresh.
 
 ## API
 
@@ -144,8 +171,11 @@ four-digit `COUNTER_PIN` to unlock the full-screen display without signing in
 to the admin portal. Counter PIN attempts are rate-limited and the HttpOnly
 counter session expires after 12 hours. Configure `COUNTER_STAFF_USERNAME` to
 an existing `unicafe.staff.username` (defaults to `counter`) so verification
-records retain staff attribution. The terminal accepts hands-free USB scanner
-input and automatically attempts webcam scanning.
+records retain staff attribution. A successful Counter PIN session uses that
+counter identity even when the browser also has an admin session. The terminal
+accepts hands-free USB scanner input, automatically attempts webcam scanning,
+supports manual ticket/order-reference entry, and provides an explicit
+**Lock counter** action.
 
 `awaiting_collection` orders are shown as **Ready for Pickup**. Admin status
 updates cannot mark an order collected; only a successful QR verification
