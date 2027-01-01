@@ -13,6 +13,7 @@ import { createGatewayController } from '../controllers/gatewayController';
 import { createMenuController } from '../controllers/menuController';
 import { createImageUploadController } from '../controllers/menuImageController';
 import { createOrderController } from '../controllers/orderController';
+import { createQrTicketController } from '../controllers/qrTicketController';
 import { createStudentController } from '../controllers/studentController';
 import { requireAuth } from '../middleware/auth';
 import { Store } from '../models/store';
@@ -47,6 +48,7 @@ export async function createApi(storePath: string | undefined): Promise<{
   const menu = createMenuController(store);
   const gateways = createGatewayController(store);
   const orders = createOrderController(store);
+  const qrTickets = createQrTicketController(store);
   const students = createStudentController(store);
 
   router.use(helmet());
@@ -109,6 +111,7 @@ export async function createApi(storePath: string | undefined): Promise<{
   router.put('/gateways/:id', requireAuth(store), gateways.update);
   router.patch('/gateways/:id/test', requireAuth(store), gateways.test);
   router.patch('/orders/:id/status', requireAuth(store), orders.updateStatus);
+  router.post('/qr-tickets/verify', requireAuth(store), qrTickets.verify);
 
   router.get('/students', requireAuth(store), students.list);
   router.post('/students', requireAuth(store), students.create);

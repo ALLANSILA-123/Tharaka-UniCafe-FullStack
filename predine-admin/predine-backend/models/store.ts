@@ -365,6 +365,17 @@ export class Store {
     return `\`${this.unicafeDatabase}\`.\`${table}\``;
   }
 
+  unicafeTable(table: string): string {
+    if (!/^[a-z_]+$/.test(table)) {
+      throw new Error('Invalid UniCafe table name.');
+    }
+    return this.table(table);
+  }
+
+  getConnection() {
+    return this.pool.getConnection();
+  }
+
   private menuCategory(item: MenuItem): MenuCategory {
     const category = String(item.category || '');
     if (['Breakfast', 'Lunch', 'Supper', 'Snacks', 'Drinks'].includes(category)) {
