@@ -1,0 +1,8 @@
+{
+  "name": "tharaka-unicafe-fullstack",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start:all": "npm --prefix predine-admin/predine-frontend run build && npm --prefix predine-admin/predine-backend run start"
+  }
+}

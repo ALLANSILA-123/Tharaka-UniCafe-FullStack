@@ -19,14 +19,18 @@ interface FoodVisualProps {
 export function resolveFoodImageUrl(imageUrl?: string): string | undefined {
   const value = imageUrl?.trim();
   if (!value) return undefined;
+  const uploadsOrigin = import.meta.env.DEV
+    ? `http://${window.location.hostname}:3001`
+    : window.location.origin;
   try {
     const url = new URL(value, window.location.origin);
     if (!['http:', 'https:'].includes(url.protocol)) return undefined;
     if (url.pathname.startsWith('/uploads/')) {
-      if (value.startsWith('/') || ['localhost', '127.0.0.1'].includes(url.hostname)) {
-        url.protocol = 'http:';
-        url.hostname = window.location.hostname;
-        url.port = '3001';
+      if (
+        value.startsWith('/')
+        || ['localhost', '127.0.0.1', window.location.hostname].includes(url.hostname)
+      ) {
+        return new URL(`${url.pathname}${url.search}${url.hash}`, uploadsOrigin).href;
       }
     }
     return url.href;

@@ -157,7 +157,7 @@
     <div class="modal-dialog modal-dialog-centered modal-sm">
       <div class="modal-content pickup-qr-modal">
         <div class="modal-header"><div><p class="eyebrow">Scan to collect</p><h5 class="modal-title" id="pickupQrOrder">Pickup QR</h5></div><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
-        <div class="modal-body text-center"><img id="pickupQrImage" src="" alt="Pickup order QR code"><strong id="pickupQrCode" class="pickup-qr-code"></strong><small>Present this QR code at the collection counter.</small></div>
+        <div class="modal-body text-center"><div id="pickupQrCanvas" class="pickup-qr-canvas" role="img" aria-label="Pickup order QR code"></div><strong id="pickupQrCode" class="pickup-qr-code"></strong><small id="pickupQrStatus">Present this QR code at the collection counter.</small></div>
       </div>
     </div>
   </div>
@@ -168,6 +168,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="assets/js/app.js"></script>
 </body>
 </html>

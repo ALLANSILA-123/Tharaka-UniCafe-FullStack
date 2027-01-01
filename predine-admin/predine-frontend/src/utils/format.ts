@@ -69,8 +69,6 @@ export const ORDER_STATUS_META: Record<
   },
   ready: {
     label: 'Ready for Pickup',
-    nextStatus: 'completed',
-    nextLabel: 'Complete',
     textClass: 'text-[#0F766E] dark:text-[#2DD4BF]',
     dotClass: 'bg-[#0F766E] dark:bg-[#2DD4BF]',
     surfaceClass: 'bg-[#F0FDFA] dark:bg-[#0B2926]',

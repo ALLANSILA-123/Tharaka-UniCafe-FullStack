@@ -31,14 +31,8 @@ let mealStock = Object.fromEntries(meals.map(meal => {
   return [meal.id, Number.isInteger(savedStock) && savedStock >= 0 ? savedStock : Math.max(0, 50 - reservedInCart)];
 }));
 localStorage.setItem("unicafe-meal-stock", JSON.stringify(mealStock));
-let pickupPasses = JSON.parse(sessionStorage.getItem("unicafe-pickup-passes") || "{}");
-let activePickupPass = JSON.parse(sessionStorage.getItem("unicafe-active-pickup-pass") || "null");
-if (!activePickupPass) {
-  const storedPasses = Object.values(pickupPasses);
-  activePickupPass = storedPasses[storedPasses.length - 1] || null;
-}
-sessionStorage.setItem("unicafe-active-pickup-pass", JSON.stringify(activePickupPass));
-sessionStorage.setItem("unicafe-pickup-passes", JSON.stringify(pickupPasses));
+let pickupPasses = {};
+let openPickupQrOrderId = null;
 let currentPage = "student";
 
 const content = document.querySelector("#content");
@@ -132,6 +126,39 @@ function bindMealImageFallbacks(root) {
   });
 }
 
+function updatePickupQrModal(pass = pickupPasses[openPickupQrOrderId]) {
+  if (!openPickupQrOrderId) return;
+  const qrContainer = document.querySelector("#pickupQrCanvas");
+  const reference = document.querySelector("#pickupQrCode");
+  const status = document.querySelector("#pickupQrStatus");
+  if (!qrContainer || !reference || !status) return;
+  qrContainer.replaceChildren();
+  reference.textContent = openPickupQrOrderId;
+  const active = pass?.status === "active" && typeof pass.token === "string" && pass.token;
+  qrContainer.hidden = !active;
+  if (!active) {
+    status.textContent = pass?.status === "served"
+      ? "Used / Invalid · This order has already been collected."
+      : "Expired / Invalid · This ticket can no longer be scanned.";
+    return;
+  }
+  status.textContent = "Present this QR code at the collection counter.";
+  if (typeof QRCode !== "function") {
+    qrContainer.hidden = true;
+    status.textContent = "The QR code could not be rendered. Please reload and try again.";
+    console.error("The QR code library did not load.");
+    return;
+  }
+  new QRCode(qrContainer, {
+    text: pass.token,
+    width: 280,
+    height: 280,
+    colorDark: "#10251b",
+    colorLight: "#ffffff",
+    correctLevel: QRCode.CorrectLevel.Q
+  });
+}
+
 function resolveAvatarUrl(value) {
   if (typeof value !== "string" || !value.trim()) return "";
   try {
@@ -207,16 +234,17 @@ function orderProgress(order) {
       <i class="fa-solid fa-circle-xmark mt-1"></i><div><strong>Order Cancelled</strong><div class="small">${message}</div></div>
     </div>`;
   }
-  const collected = order?.rawStatus === "served" || (!order && activePickupPass?.status === "Collected");
+  const collected = order?.rawStatus === "served";
   return `<div class="progress-track three-step">
     <div class="step done"><i class="fa-solid fa-check"></i><span>Paid</span></div>
     <div class="step done"><i class="fa-solid fa-check"></i><span>Accepted</span></div>
-    <div class="step ${collected ? "done" : ""}"><i class="fa-solid ${collected ? "fa-check" : "fa-bag-shopping"}"></i><span>Collected</span></div>
+    <div class="step ${collected ? "done" : ""}"><i class="fa-solid ${collected ? "fa-check" : "fa-bag-shopping"}"></i><span>${collected ? "Collected" : "Ready for Pickup"}</span></div>
   </div>`;
 }
 
 function orderStatusLabel(rawStatus) {
   if (rawStatus === "served") return "Collected";
+  if (rawStatus === "awaiting_collection") return "Ready for Pickup";
   return rawStatus.split("_").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
 }
 
@@ -232,6 +260,9 @@ function renderStudent() {
     (total, order) => total + (paidStatuses.has(order.rawStatus) ? order.total : 0),
     0
   );
+  const currentOrder = recentOrders.find(order => order.rawStatus === "awaiting_collection")
+    || recentOrders.find(order => order.rawStatus === "served");
+  const currentPass = currentOrder ? pickupPasses[currentOrder.id] : null;
   content.innerHTML = `${pageHeading("Student dashboard", "Welcome, " + escapeHtml(greetingName))}
     <div class="stats-grid">
       <div class="stat-card"><div class="stat-top"><span>Total orders</span><span class="stat-icon"><i class="fa-solid fa-bag-shopping"></i></span></div><strong>${recentOrders.length.toLocaleString("en-KE")}</strong><small>All orders placed</small></div>
@@ -248,9 +279,12 @@ function renderStudent() {
           <div class="row g-2 p-2">${meals.length ? meals.slice(0, 3).map(meal => `<div class="col-md-4"><div class="d-flex align-items-center gap-2 p-2"><div class="mini-meal-photo">${mealPhotoMarkup(meal)}<span class="meal-photo-placeholder" aria-hidden="true"><i class="fa-solid fa-utensils"></i></span></div><div class="flex-grow-1"><strong style="font-size:12px">${escapeHtml(meal.name)}</strong><br><small class="text-muted">${formatKES(meal.price)}</small></div></div></div>`).join("") : '<div class="col-12 p-3 text-muted">No recommended meals yet.</div>'}</div>
         </div>
       </div>
-      <div class="panel progress-card"><h3>Current order</h3><div class="p-4 text-muted">No active order.</div></div>
+      <div class="panel progress-card"><h3>Current order</h3>${currentOrder
+        ? `<div class="p-3"><strong>${escapeHtml(currentOrder.id)}</strong><span class="status ms-2">${escapeHtml(currentOrder.status)}</span><p class="small text-muted mt-2 mb-0">${escapeHtml(currentOrder.meal)}</p>${currentPass ? pickupPassCard(currentPass) : currentOrder.rawStatus === "awaiting_collection" ? '<p class="small text-danger mt-2 mb-0">Your pickup QR ticket is not available yet. Refresh your orders shortly.</p>' : ""}</div>`
+        : '<div class="p-4 text-muted">No active order.</div>'}</div>
     </div>`;
   bindMealImageFallbacks(content);
+  renderPickupQrCodes(content);
 }
 
 function renderMenu(activeCategory = "All", searchQuery = "") {
@@ -322,13 +356,18 @@ function renderMenuCards(category, query) {
 }
 
 function renderOrders() {
-  const pass = activePickupPass;
-  const passCard = pass ? pickupPassCard(pass) : "";
+  const passes = Object.values(pickupPasses);
+  const passCards = [
+    ...passes.filter(pass => pass.status === "active"),
+    ...passes.filter(pass => pass.status === "served").slice(0, 3),
+    ...passes.filter(pass => pass.status === "expired").slice(0, 3),
+    ...passes.filter(pass => pass.status === "unavailable")
+  ].map(pickupPassCard).join("");
   const selectedOrder = recentOrders.find(order => order.id === selectedOrderId) || recentOrders[0];
   selectedOrderId = selectedOrder?.id || null;
   content.innerHTML = `${pageHeading("Order history", "My orders", '<span></span>')}
     <div class="orders-date"><span>Today</span><strong>${new Date().toLocaleDateString("en-KE", { weekday: "long", month: "short", day: "numeric" })}</strong></div>
-    ${passCard ? `<div class="pickup-section"><p class="eyebrow">Paid & ready</p><div class="pickup-grid">${passCard}</div></div>` : ""}
+    ${passCards ? `<div class="pickup-section"><p class="eyebrow">Pickup tickets</p><div class="pickup-grid">${passCards}</div></div>` : ""}
     <div class="orders-layout">
       <div class="orders-main">
         <div class="panel table-panel"><div class="panel-header"><h2>Recent and previous orders</h2><button class="text-button" data-page="menu">Place new order</button></div>
@@ -339,20 +378,42 @@ function renderOrders() {
         ${selectedOrder ? `<div class="panel mt-3 progress-card"><h3>Order progress</h3>${orderProgress(selectedOrder)}</div>` : ""}
       </div>
     </div>`;
-}
-
-function pickupScanUrl(pass) {
-  return `${window.location.origin}${window.location.pathname}?scan=${encodeURIComponent(pass.orderId)}&code=${encodeURIComponent(pass.code)}`;
+  renderPickupQrCodes(content);
 }
 
 function pickupPassCard(pass) {
-  const collected = pass.status === "Collected";
-  const items = pass.items ? `<span>Items</span><strong>${pass.items}</strong>` : "";
+  const collected = pass.status === "served";
+  const expired = pass.status === "expired";
+  const unavailable = pass.status === "unavailable";
+  const items = pass.items ? `<span>Items</span><strong>${escapeHtml(pass.items)}</strong>` : "";
   const total = pass.total ? `<span>Total paid</span><strong>${formatKES(pass.total)}</strong>` : "";
+  const qr = pass.status === "active" && pass.token
+    ? `<div class="pickup-pass-qr" data-qr-token="${escapeHtml(pass.token)}" role="img" aria-label="Scannable pickup QR code"></div>`
+    : "";
+  const ticketLabel = collected ? "Used / Invalid" : expired ? "Expired / Invalid" : unavailable ? "QR Unavailable" : "Ready for Pickup";
   return `<article class="pickup-pass ${collected ? "collected" : ""}">
-    <div class="pickup-pass-top"><div><p>THARAKA UNICAFE</p><strong>Pickup pass</strong></div><span class="pickup-status ${collected ? "collected" : "active"}">${collected ? "Collected" : "Valid"}</span></div>
-    <div class="pickup-pass-body"><div class="pickup-details"><span>Order</span><strong>${pass.orderId}</strong>${items}${total}<span>Collect at</span><strong>${pass.collectAt}</strong><span>Collect by</span><strong>${collected ? pass.collectedBy : pass.collectBy}</strong>${collected ? `<span>Collected time</span><strong>${pass.collectedTime}</strong>` : ""}<button class="show-qr-btn" type="button" data-open-qr="${pass.orderId}" ${collected ? 'disabled' : ""}><i class="fa-solid fa-qrcode"></i> ${collected ? "QR invalid" : "Show QR"}</button></div></div>
+    <div class="pickup-pass-top"><div><p>THARAKA UNICAFE</p><strong>Pickup pass</strong></div><span class="pickup-status ${collected || expired || unavailable ? "collected" : "active"}">${ticketLabel}</span></div>
+    <div class="pickup-pass-body"><div class="pickup-details"><span>Order reference</span><strong>${escapeHtml(pass.orderId)}</strong>${items}${total}${pass.expiresAt ? `<span>Valid until</span><strong>${escapeHtml(new Date(pass.expiresAt.replace(" ", "T")).toLocaleString("en-KE"))}</strong>` : ""}${qr}${pass.status === "active" ? `<strong class="pickup-qr-code">${escapeHtml(pass.orderId)}</strong><button class="show-qr-btn" type="button" data-open-qr="${escapeHtml(pass.orderId)}"><i class="fa-solid fa-qrcode"></i> Show larger QR</button>` : `<small>${collected ? "This ticket was used when the order was collected." : expired ? "This ticket can no longer be scanned." : "Your order is paid, but its pickup QR is not available. Refresh your orders shortly."}</small>`}</div></div>
   </article>`;
+}
+
+function renderPickupQrCodes(root) {
+  root.querySelectorAll("[data-qr-token]").forEach(container => {
+    container.replaceChildren();
+    if (typeof QRCode !== "function") {
+      container.textContent = "QR code could not be rendered.";
+      console.error("The QR code library did not load.");
+      return;
+    }
+    new QRCode(container, {
+      text: container.dataset.qrToken,
+      width: 184,
+      height: 184,
+      colorDark: "#10251b",
+      colorLight: "#ffffff",
+      correctLevel: QRCode.CorrectLevel.Q
+    });
+  });
 }
 
 function renderNotifications() {
@@ -383,7 +444,8 @@ async function refreshStudentData() {
   if (!isSignedIn) return;
   const results = await Promise.allSettled([
     apiRequest("/orders"),
-    apiRequest("/notifications")
+    apiRequest("/notifications"),
+    apiRequest("/qr-tickets")
   ]);
   if (!isSignedIn) return;
   const sessionExpired = results.find(result =>
@@ -419,9 +481,77 @@ async function refreshStudentData() {
         date: Number.isNaN(createdAt.getTime()) ? "" : createdAt.toLocaleDateString("en-KE"),
         total: Number(order.total_amount) || 0,
         status,
-        rawStatus
+        rawStatus,
+        numericId: Number(order.id)
       };
     });
+    const previousPasses = pickupPasses;
+    pickupPasses = {};
+    if (results[2].status === "fulfilled" && Array.isArray(results[2].value.data)) {
+      const ticketsByOrderId = new Map(
+        results[2].value.data.map(ticket => [Number(ticket.order_id), ticket])
+      );
+      for (const order of recentOrders) {
+        const ticket = ticketsByOrderId.get(order.numericId);
+        if (order.rawStatus === "served") {
+          pickupPasses[order.id] = {
+            orderId: order.id,
+            status: "served",
+            items: order.meal,
+            total: order.total
+          };
+        } else if (ticket?.status === "active" && typeof ticket.token === "string" && ticket.token) {
+          pickupPasses[order.id] = {
+            orderId: order.id,
+            status: "active",
+            token: ticket.token,
+            expiresAt: ticket.expires_at,
+            items: order.meal,
+            total: order.total
+          };
+        } else if (ticket?.status === "expired") {
+          pickupPasses[order.id] = {
+            orderId: order.id,
+            status: "expired",
+            items: order.meal,
+            total: order.total
+          };
+        } else if (order.rawStatus === "awaiting_collection" && previousPasses[order.id]?.status === "active") {
+          pickupPasses[order.id] = previousPasses[order.id];
+        } else if (order.rawStatus === "awaiting_collection") {
+          pickupPasses[order.id] = {
+            orderId: order.id,
+            status: "unavailable",
+            items: order.meal,
+            total: order.total
+          };
+        }
+      }
+    } else {
+      if (results[2].status === "rejected" && results[2].reason?.status !== 401) {
+        console.error("Could not load pickup tickets.", results[2].reason);
+      }
+      for (const order of recentOrders) {
+        if (order.rawStatus === "served") {
+          pickupPasses[order.id] = {
+            orderId: order.id,
+            status: "served",
+            items: order.meal,
+            total: order.total
+          };
+        } else if (order.rawStatus === "awaiting_collection" && previousPasses[order.id]?.status === "active") {
+          pickupPasses[order.id] = previousPasses[order.id];
+        } else if (order.rawStatus === "awaiting_collection") {
+          pickupPasses[order.id] = {
+            orderId: order.id,
+            status: "unavailable",
+            items: order.meal,
+            total: order.total
+          };
+        }
+      }
+    }
+    updatePickupQrModal();
     if (currentPage === "orders") renderOrders();
     else if (currentPage === "student") renderStudent();
   }
@@ -514,21 +644,6 @@ function navigate(page) {
   window.scrollTo({ top: 0, behavior: "smooth" });
   ({ student: renderStudent, menu: renderMenu, orders: renderOrders, notifications: renderNotifications, profile: renderProfile, staff: renderStaff, admin: renderAdmin })[page]?.();
   if (page === "profile") void loadStudentProfile();
-}
-
-function collectPickupPass(orderId) {
-  if (!activePickupPass || activePickupPass.orderId !== orderId || activePickupPass.status === "Collected") {
-    showToast("This pickup pass is already collected or invalid.");
-    return;
-  }
-  activePickupPass.status = "Collected";
-  activePickupPass.collectedBy = "Student";
-  activePickupPass.collectedTime = new Date().toLocaleString("en-KE", { dateStyle: "medium", timeStyle: "short" });
-  pickupPasses[orderId] = activePickupPass;
-  sessionStorage.setItem("unicafe-pickup-passes", JSON.stringify(pickupPasses));
-  sessionStorage.setItem("unicafe-active-pickup-pass", JSON.stringify(activePickupPass));
-  showToast(`Pickup pass ${orderId} scanned and marked collected`);
-  renderOrders();
 }
 
 function updateCart() {
@@ -631,16 +746,14 @@ document.addEventListener("click", event => {
   }
   const qrButton = event.target.closest("[data-open-qr]");
   if (qrButton) {
-    const pass = activePickupPass;
-    if (!pass || pass.status === "Collected" || pass.orderId !== qrButton.dataset.openQr) {
+    const pass = pickupPasses[qrButton.dataset.openQr];
+    if (!pass || pass.status !== "active" || !pass.token) {
       showToast("This pickup QR is invalid.");
       return;
     }
-    const scanUrl = pickupScanUrl(pass);
-    const qrData = encodeURIComponent(scanUrl);
     document.querySelector("#pickupQrOrder").textContent = `Pickup QR · ${pass.orderId}`;
-    document.querySelector("#pickupQrImage").src = `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=12&data=${qrData}`;
-    document.querySelector("#pickupQrCode").textContent = pass.code;
+    openPickupQrOrderId = pass.orderId;
+    updatePickupQrModal(pass);
     bootstrap.Modal.getOrCreateInstance(document.querySelector("#pickupQrModal")).show();
   }
   const detailsButton = event.target.closest("[data-details]");
@@ -673,6 +786,11 @@ document.addEventListener("click", event => {
     renderOrders();
     showToast(`Tracking order ${selectedOrderId}${selectedOrder ? ` · ${selectedOrder.status}` : ""}`);
   }
+});
+
+document.querySelector("#pickupQrModal")?.addEventListener("hidden.bs.modal", () => {
+  openPickupQrOrderId = null;
+  document.querySelector("#pickupQrCanvas")?.replaceChildren();
 });
 
 const headerCartButton = document.querySelector("#headerCartButton");
@@ -1108,7 +1226,6 @@ function showStudentApp(student, refreshProfile = true) {
   authGate.hidden = true;
   document.querySelector("#app").hidden = false;
   navigate("menu");
-  handleAutomaticQrScan();
   void loadMeals().then(() => refreshStudentData());
   if (refreshProfile) void loadStudentProfile();
 }
@@ -1122,11 +1239,8 @@ async function logoutStudent() {
   csrfToken = "";
   cart = {};
   pickupPasses = {};
-  activePickupPass = null;
   clearPendingLivePayment();
   sessionStorage.removeItem("unicafe-cart");
-  sessionStorage.removeItem("unicafe-pickup-passes");
-  sessionStorage.removeItem("unicafe-active-pickup-pass");
   authForm.reset();
   setAuthMode(false);
   showAuthGateChecking("Signing you out...");
@@ -1389,25 +1503,6 @@ document.addEventListener("click", event => {
   if (event.target.closest("#scanBtn")) showToast("Camera scanner ready. Manual code entry can be used as a fallback.");
   if (event.target.closest("#exploreMenu")) document.querySelector(".menu-section")?.scrollIntoView({ behavior: "smooth" });
 });
-
-function handleAutomaticQrScan() {
-  const params = new URLSearchParams(window.location.search);
-  const orderId = params.get("scan");
-  const code = params.get("code");
-  if (!orderId || !code) return;
-
-  if (!activePickupPass || activePickupPass.orderId !== orderId || activePickupPass.code !== code) {
-    showToast("Invalid or reused pickup QR.");
-  } else if (activePickupPass.status === "Collected") {
-    showToast("This pickup pass has already been collected.");
-  } else {
-    collectPickupPass(orderId);
-  }
-
-  const cleanUrl = `${window.location.pathname}${window.location.hash}`;
-  window.history.replaceState({}, document.title, cleanUrl);
-  navigate("orders");
-}
 
 let liveRefreshRunning = false;
 let livePaymentCheckRunning = false;

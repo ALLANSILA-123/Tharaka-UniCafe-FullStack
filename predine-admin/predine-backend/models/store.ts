@@ -50,6 +50,13 @@ export class StudentHasOrdersError extends Error {
   }
 }
 
+export class OrderStatusTransitionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OrderStatusTransitionError';
+  }
+}
+
 function derivePasswordHash(password: string, salt: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     crypto.scrypt(password, salt, 64, (error, derivedKey) => {
@@ -568,7 +575,9 @@ export class Store {
       case 'ready':
         return 'awaiting_collection';
       case 'completed':
-        return 'served';
+        throw new OrderStatusTransitionError(
+          'Orders can only be marked collected after a successful QR ticket scan.',
+        );
       case 'cancelled':
         return 'cancelled';
     }
@@ -630,12 +639,36 @@ export class Store {
 
   async updateOrderStatus(id: string, status: OrderStatus): Promise<StudentOrder> {
     const unicafeStatus = this.toUnicafeStatus(status);
-    const [result] = await this.pool.query(
-      `UPDATE ${this.table('orders')} SET status = ? WHERE order_reference = ?`,
-      [unicafeStatus, id],
-    );
-    if ((result as { affectedRows: number }).affectedRows === 0) {
-      throw new Error('Order not found.');
+    const connection = await this.pool.getConnection();
+    let transactionStarted = false;
+    try {
+      await connection.beginTransaction();
+      transactionStarted = true;
+      const [rows] = await connection.query<RowDataPacket[]>(
+        `SELECT id, status FROM ${this.table('orders')} WHERE order_reference = ? FOR UPDATE`,
+        [id],
+      );
+      const existing = rows[0];
+      if (!existing) throw new Error('Order not found.');
+      if (String(existing.status) === 'awaiting_collection' && status !== 'ready') {
+        throw new OrderStatusTransitionError(
+          'Ready-for-pickup orders can only be collected by scanning their QR ticket.',
+        );
+      }
+      if (String(existing.status) === 'served') {
+        throw new OrderStatusTransitionError('Collected orders cannot be changed.');
+      }
+      await connection.query(
+        `UPDATE ${this.table('orders')} SET status = ? WHERE id = ?`,
+        [unicafeStatus, Number(existing.id)],
+      );
+      await connection.commit();
+      transactionStarted = false;
+    } catch (error) {
+      if (transactionStarted) await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
     const orders = await this.getOrders();
     const order = orders.find((item) => item.id === id);

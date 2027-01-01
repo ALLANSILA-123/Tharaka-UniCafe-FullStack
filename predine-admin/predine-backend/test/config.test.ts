@@ -6,6 +6,7 @@ import {
   getPort,
   getStorePath,
   getTrustProxyHops,
+  isAllowedRequestOrigin,
   isPublicRegistrationEnabled,
 } from '../config/config';
 
@@ -64,4 +65,11 @@ test('CORS origins are trimmed and split from the environment variable', () => {
     [...getCorsOrigins()],
     ['http://localhost:3000', 'http://172.32.186.14:3000'],
   );
+});
+
+test('same-origin and configured frontend requests pass API origin checks', () => {
+  const allowed = new Set(['https://cafe.example']);
+  assert.equal(isAllowedRequestOrigin('https://admin.example', 'https://admin.example', allowed), true);
+  assert.equal(isAllowedRequestOrigin('https://cafe.example', 'https://admin.example', allowed), true);
+  assert.equal(isAllowedRequestOrigin('https://attacker.example', 'https://admin.example', allowed), false);
 });

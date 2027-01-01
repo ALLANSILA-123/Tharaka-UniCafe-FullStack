@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { AlertTriangle, CheckCircle2, ScanLine, Utensils } from 'lucide-react';
 import { ApiError, api } from '../api';
@@ -32,10 +32,6 @@ interface RecentOrder {
   id: number;
   order: ServedOrder;
   servedAt: number;
-}
-
-interface CounterViewProps {
-  operatorName: string;
 }
 
 function playTone(contextRef: { current: AudioContext | null }, kind: 'success' | 'error') {
@@ -74,7 +70,12 @@ function orderedItems(items: ServedOrder['items']): string {
   return items.map((item) => `${item.quantity}x ${item.name}`).join(', ');
 }
 
-export function CounterView({ operatorName }: CounterViewProps) {
+export function CounterView() {
+  const [counterAuthorized, setCounterAuthorized] = useState(false);
+  const [checkingCounterSession, setCheckingCounterSession] = useState(true);
+  const [counterPin, setCounterPin] = useState('');
+  const [counterAuthError, setCounterAuthError] = useState('');
+  const [authenticatingCounter, setAuthenticatingCounter] = useState(false);
   const [display, setDisplay] = useState<DisplayState>({ type: 'idle' });
   const [recentOrders, setRecentOrders] = useState<RecentOrder[]>([]);
   const [cameraStatus, setCameraStatus] = useState('Starting optional camera scanner…');
@@ -90,11 +91,55 @@ export function CounterView({ operatorName }: CounterViewProps) {
   const cameraClearTimerRef = useRef<number | null>(null);
   const activeTokensRef = useRef(new Set<string>());
 
-  const focusScannerInput = useCallback(() => {
-    if (document.visibilityState === 'visible') scanInputRef.current?.focus({ preventScroll: true });
+  useEffect(() => {
+    let cancelled = false;
+    void api<{ authenticated: boolean }>('/api/counter/session')
+      .then(() => {
+        if (!cancelled) setCounterAuthorized(true);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled && (!(error instanceof ApiError) || error.status !== 401)) {
+          setCounterAuthError(error instanceof Error ? error.message : 'Could not check the counter session.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingCounterSession(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
+  const unlockCounter = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!/^\d{4}$/.test(counterPin)) {
+      setCounterAuthError('Enter the four-digit Counter PIN.');
+      return;
+    }
+    setAuthenticatingCounter(true);
+    setCounterAuthError('');
+    try {
+      await api<{ authenticated: boolean }>('/api/counter/authenticate', {
+        method: 'POST',
+        body: JSON.stringify({ pin: counterPin }),
+      });
+      setCounterAuthorized(true);
+      setCounterPin('');
+    } catch (error) {
+      setCounterAuthError(error instanceof Error ? error.message : 'Could not unlock the serving counter.');
+    } finally {
+      setAuthenticatingCounter(false);
+    }
+  };
+
+  const focusScannerInput = useCallback(() => {
+    if (counterAuthorized && document.visibilityState === 'visible') {
+      scanInputRef.current?.focus({ preventScroll: true });
+    }
+  }, [counterAuthorized]);
+
   const queueVerification = useCallback((rawToken: string, source: 'camera' | 'usb') => {
+    if (!counterAuthorized) return;
     const token = rawToken.trim();
     if (!token || token.length > 512) return;
 
@@ -155,6 +200,10 @@ export function CounterView({ operatorName }: CounterViewProps) {
           }, 5_000);
         }
       } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          setCounterAuthorized(false);
+          setCounterAuthError('Counter access expired. Enter the PIN again.');
+        }
         if (id === sequenceRef.current) {
           const code = error instanceof ApiError ? error.code ?? 'ERROR' : 'ERROR';
           const message = error instanceof Error ? error.message : 'Ticket verification failed.';
@@ -169,9 +218,10 @@ export function CounterView({ operatorName }: CounterViewProps) {
         setPendingCount((count) => Math.max(0, count - 1));
       }
     });
-  }, []);
+  }, [counterAuthorized]);
 
   useEffect(() => {
+    if (!counterAuthorized) return;
     focusScannerInput();
     const refocus = () => focusScannerInput();
     window.addEventListener('focus', refocus);
@@ -182,9 +232,10 @@ export function CounterView({ operatorName }: CounterViewProps) {
       document.removeEventListener('click', refocus);
       window.clearInterval(keepFocused);
     };
-  }, [focusScannerInput]);
+  }, [counterAuthorized, focusScannerInput]);
 
   useEffect(() => {
+    if (!counterAuthorized) return;
     let disposed = false;
     let started = false;
     let scanner: Html5Qrcode | undefined;
@@ -246,9 +297,11 @@ export function CounterView({ operatorName }: CounterViewProps) {
           console.error('Could not stop the counter camera cleanly.', error);
         });
       }
-      void audioContextRef.current?.close();
+      const audioContext = audioContextRef.current;
+      audioContextRef.current = null;
+      void audioContext?.close();
     };
-  }, [queueVerification]);
+  }, [counterAuthorized, queueVerification]);
 
   const handleScannerKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter') return;
@@ -261,6 +314,58 @@ export function CounterView({ operatorName }: CounterViewProps) {
 
   const isWarning = display.type === 'warning';
   const activeOrder = display.type === 'verified' ? display.order : null;
+
+  if (checkingCounterSession) {
+    return (
+      <main className="fixed inset-0 flex items-center justify-center bg-[#08120F] px-5 text-white">
+        <p className="text-sm text-white/60">Checking Serving Counter access…</p>
+      </main>
+    );
+  }
+
+  if (!counterAuthorized) {
+    return (
+      <main className="fixed inset-0 flex items-center justify-center bg-[#08120F] px-5 text-white">
+        <form
+          onSubmit={(event) => void unlockCounter(event)}
+          className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#0D1B16] p-7 shadow-2xl"
+        >
+          <div className="mb-6 text-center">
+            <Utensils className="mx-auto mb-4 h-10 w-10 text-emerald-300" />
+            <h1 className="font-display text-2xl font-black">SERVING COUNTER</h1>
+            <p className="mt-2 text-sm text-white/55">Enter the 4-digit Counter PIN to unlock this terminal.</p>
+          </div>
+          <label htmlFor="counter-pin" className="mb-2 block text-xs font-bold uppercase tracking-wider text-white/65">
+            Counter PIN
+          </label>
+          <input
+            id="counter-pin"
+            type="password"
+            inputMode="numeric"
+            pattern="[0-9]{4}"
+            maxLength={4}
+            autoComplete="one-time-code"
+            autoFocus
+            value={counterPin}
+            onChange={(event) => setCounterPin(event.target.value.replace(/\D/g, '').slice(0, 4))}
+            className="w-full rounded-xl border border-white/15 bg-black/20 px-4 py-3 text-center font-mono text-2xl tracking-[0.5em] text-white outline-none focus:border-emerald-400"
+            aria-describedby="counter-pin-error"
+            required
+          />
+          <p id="counter-pin-error" className="mt-3 min-h-5 text-center text-sm text-red-300" role="alert">
+            {counterAuthError}
+          </p>
+          <button
+            type="submit"
+            disabled={authenticatingCounter || counterPin.length !== 4}
+            className="mt-3 w-full rounded-xl bg-emerald-400 px-4 py-3 font-bold text-[#08120F] transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {authenticatingCounter ? 'Unlocking…' : 'Unlock Serving Counter'}
+          </button>
+        </form>
+      </main>
+    );
+  }
 
   return (
     <main className="fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-[#08120F] text-white">
@@ -294,7 +399,6 @@ export function CounterView({ operatorName }: CounterViewProps) {
         <div className="flex items-center gap-2 text-right">
           <span className={`h-2.5 w-2.5 rounded-full ${cameraActive ? 'bg-emerald-400' : 'bg-amber-400'}`} />
           <span className="hidden text-xs text-white/65 sm:inline">{cameraStatus}</span>
-          <span className="sr-only">Operator {operatorName}</span>
         </div>
       </header>
 

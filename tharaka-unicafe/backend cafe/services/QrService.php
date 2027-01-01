@@ -16,7 +16,7 @@ final class QrService
         $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $hash = hash('sha256', $token);
         [$ciphertext, $nonce] = self::encrypt($token);
-        $expiresAt = date('Y-m-d H:i:s', strtotime('+24 hours'));
+        $expiresAt = date('Y-m-d H:i:s', time() + 12 * 60 * 60);
 
         $stmt = $pdo->prepare('INSERT INTO qr_tickets
             (order_id, student_id, token_hash, token_ciphertext, token_nonce, expires_at, status)

@@ -16,8 +16,18 @@ export function createQrTicketController(store: Store) {
     }
 
     try {
-      const operator = authenticatedOperator(response);
-      const result = await verifyQrTicket(store, token.trim(), operator.email);
+      const identity = response.locals.operator
+        ? authenticatedOperator(response).email
+        : response.locals.counterStaffUsername;
+      if (typeof identity !== 'string' || !identity.trim()) {
+        response.status(403).json({
+          valid: false,
+          code: 'STAFF_NOT_MAPPED',
+          message: 'The counter is not linked to a UniCafe staff account.',
+        });
+        return;
+      }
+      const result = await verifyQrTicket(store, token.trim(), identity);
       response.status(result.status).json(result.body);
     } catch (error) {
       next(error);

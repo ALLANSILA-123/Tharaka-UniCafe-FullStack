@@ -191,7 +191,7 @@ final class PaymentController
             if ($resultCode === 0) {
                 $pdo->prepare('UPDATE payments SET status = "successful", result_code = ?, result_desc = ?, mpesa_receipt_number = ? WHERE id = ?')
                     ->execute([$resultCode, $resultDesc, $receipt, $payment['id']]);
-                $pdo->prepare('UPDATE orders SET status = "served" WHERE id = ?')->execute([$payment['order_id']]);
+                $pdo->prepare('UPDATE orders SET status = "awaiting_collection" WHERE id = ?')->execute([$payment['order_id']]);
                 $orderStmt = $pdo->prepare('SELECT id, student_id, order_reference, total_amount FROM orders WHERE id = ?');
                 $orderStmt->execute([$payment['order_id']]);
                 $order = $orderStmt->fetch();

@@ -1,16 +1,22 @@
 # PreDine
 
-PreDine is a TypeScript/Express administrator portal backed by MySQL. The
-frontend and API run separately on ports `3000` and `3001`.
+PreDine and Tharaka UniCafe are served by one TypeScript/Express server on
+port `3001`. It serves the PreDine SPA at `/`, its standalone Serving Counter
+at `/counter`, and the UniCafe student app at `/cafe/`.
 
 ## Local development
 
-Install dependencies in both project folders. Run `npm run dev` from
-`predine-backend` for the API on port `3001` and from `predine-frontend` for
-the portal on port `3000`. The browser calls the API on the same hostname;
-configure `CORS_ORIGIN` as a comma-separated list of frontend origins in the
-backend environment. Local defaults use MySQL at `127.0.0.1:3306` with the
-`root` account and no password. These defaults are for local development only.
+Install dependencies in `predine-backend` and `predine-frontend`, configure
+the backend `.env`, then run `npm run start:all` from the repository root. It
+builds the Admin SPA and starts the unified server. The Cafe files are served
+from the sibling `cafeteria-system/cafe frontend` directory by default; use
+`CAFE_FRONTEND_DIR` and `PREDINE_FRONTEND_DIST` to override those paths.
+
+For frontend development, the existing standalone Vite server can still be
+started from `predine-frontend`; set `CORS_ORIGIN` in the backend environment
+to include its origin. Local database defaults use MySQL at `127.0.0.1:3306`
+with the `root` account and no password. These defaults are for development
+only.
 
 On first local startup, the app seeds the demo administrator:
 `dana.mercer@predine.ke` / `PreDine@2026`. Do not use this account in production.
@@ -28,8 +34,10 @@ Use Node.js 22.12 or newer and a managed MySQL instance. Create the database
 and a dedicated database user before deploying. Grant that user access to the
 PreDine database, including `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`,
 `ALTER`, and `INDEX` for startup schema initialization. The same account also
-needs the UniCafe table permissions described below. Do not use the MySQL
-`root` account.
+needs `SELECT`, `INSERT`, `UPDATE`, and `DELETE` access on the UniCafe tables
+used by the student and admin APIs. It needs `SELECT` on `unicafe.staff` and
+`INSERT` on `unicafe.order_verifications` for QR verification. Do not use the
+MySQL `root` account.
 
 Configure these values in the hosting provider's secret/environment settings:
 
@@ -52,28 +60,39 @@ Configure these values in the hosting provider's secret/environment settings:
   Menu image uploads are stored under the backend's `uploads/` directory and
   served publicly from `/uploads`; the configured URL must be reachable by the
   student ordering site.
+- `QR_TOKEN_KEY` set to the same secret used by the existing UniCafe PHP
+  service so active QR tickets remain decryptable after cutover. If unset in
+  development, the legacy fallback key is used; production requires a key.
+- M-Pesa settings (`MPESA_MODE`, `MPESA_ENV`, consumer credentials, shortcode,
+  passkey, and `MPESA_CALLBACK_URL`) when live payments are enabled. The
+  callback URL must be publicly reachable at `/api/payments/callback`.
+- `CAFE_FRONTEND_DIR`, `PREDINE_FRONTEND_DIST`, and
+  `LEGACY_CAFE_UPLOADS_DIR` when the bundled frontend or legacy upload folders
+  are not at their default repository-relative paths.
 
-Create the frontend production bundle with `npm run build` from
-`predine-frontend`. Start the API with `npm start` from `predine-backend` and
-the frontend with `npm start` from `predine-frontend`, behind an
-HTTPS-terminating reverse proxy. Ensure `CORS_ORIGIN` includes the browser
-origin. The runtime needs both project folders and their production
-dependencies. `/api/health` checks MySQL readiness and returns HTTP 503 if the
-database is unavailable. Run one API instance: login sessions and rate-limit
-counters are currently process-local.
+Run `npm run start:all` from the repository root to build the Admin SPA and
+start the server behind an HTTPS-terminating reverse proxy. The runtime also
+needs the Cafe frontend directory. Same-origin browser requests do not require
+CORS configuration; `CORS_ORIGIN` is only needed for a separate frontend
+development origin. `/api/health` checks MySQL readiness and returns HTTP 503
+if the database is unavailable. Run one API instance: login sessions and
+rate-limit counters are process-local.
 
 Do not migrate demo credentials or sample data into production. Startup fails
 if it detects the known default demo password. Back up the MySQL database
 regularly and test restoring those backups before launch.
 
-## Current integration scope
+## UniCafe student API
 
-This repository implements the administrator dashboard and its data
-management API. Menu items, orders, and student accounts are integrated with
-the configured UniCafe database. Payment-provider APIs are not implemented;
-gateway connection checks are intentionally reported as not implemented rather
-than shown as successful. Connect and test those external systems before using
-the portal for live payment operations.
+The same backend exposes the Cafe student API under `/api`: CSRF and student
+registration/login/logout/profile/avatar endpoints, meal categories/details,
+orders and cancellation, STK push and M-Pesa callback/status/history, QR-ticket
+listing and retrieval, and student notifications. Student sessions use an
+HttpOnly same-origin cookie with a session-bound CSRF token. Passwords are
+verified with `bcryptjs`, including existing PHP `$2y$` hashes, and new hashes
+remain PHP-compatible. Paid orders transition to `awaiting_collection`, with
+an active 12-hour QR ticket, until the existing atomic counter verification
+marks them served.
 
 ## API
 
@@ -81,6 +100,11 @@ All application endpoints are under `/api`. `/api/health` is public; account
 registration, login, logout, and current-session endpoints are under
 `/api/auth`. Menu items, gateways, order status, and the authenticated
 `/api/bootstrap` endpoint provide dashboard data and operations.
+
+The UniCafe browser app uses `/api/student/*`, `/api/meals`, `/api/orders`,
+`/api/payments/*`, `/api/qr-tickets`, and `/api/notifications`. These routes
+return the Cafe API's `{ success, message, data }` response envelope and share
+the same UniCafe MySQL database as the counter verification service.
 
 Operator profiles and credentials are stored in the `predine.operators` table.
 Existing operators are migrated from the former `app_state.operators` JSON
@@ -110,11 +134,19 @@ Authenticated `POST /api/qr-tickets/verify` accepts a QR `token` or an
 ticket as served, and records the verification in `unicafe.order_verifications`.
 The PreDine operator email's local part must match exactly (case-insensitive)
 one `unicafe.staff.username`; verification fails closed if there is no unique
-match. Grant the PreDine MySQL user `SELECT` on UniCafe's `staff`, `qr_tickets`,
-`orders`, `students`, `order_items`, and `meals` tables; `UPDATE` on `qr_tickets`
-and `orders`; and `INSERT` on `order_verifications`.
+match. The UniCafe student APIs also read and update `students`, `roles`,
+`meal_categories`, `meals`, `orders`, `order_items`, `payments`, `transactions`,
+`qr_tickets`, and `notifications`.
 
-The PreDine admin provides a **Launch Serving Counter** link that opens the
-authenticated, full-screen `/counter` page. The display accepts hands-free USB
-scanner input and automatically attempts webcam scanning; a successful scan
-shows the student's collection details and recent serving history.
+The PreDine admin provides a **Launch Serving Counter** link to `/counter`.
+The terminal can also be opened directly on a counter device: enter the
+four-digit `COUNTER_PIN` to unlock the full-screen display without signing in
+to the admin portal. Counter PIN attempts are rate-limited and the HttpOnly
+counter session expires after 12 hours. Configure `COUNTER_STAFF_USERNAME` to
+an existing `unicafe.staff.username` (defaults to `counter`) so verification
+records retain staff attribution. The terminal accepts hands-free USB scanner
+input and automatically attempts webcam scanning.
+
+`awaiting_collection` orders are shown as **Ready for Pickup**. Admin status
+updates cannot mark an order collected; only a successful QR verification
+changes its order and ticket to `served`.

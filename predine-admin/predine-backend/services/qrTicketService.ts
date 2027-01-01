@@ -52,9 +52,9 @@ interface TicketRow extends RowDataPacket {
 export async function verifyQrTicket(
   store: QrTicketStore,
   token: string,
-  operatorEmail: string,
+  operatorIdentity: string,
 ): Promise<VerificationResult> {
-  const username = operatorEmail.split('@')[0];
+  const username = operatorIdentity.split('@')[0].trim();
   if (!username) {
     return {
       status: 403,

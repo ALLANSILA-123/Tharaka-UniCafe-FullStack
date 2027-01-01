@@ -1,4 +1,6 @@
-const API_BASE_URL = `http://${window.location.hostname}:3001`;
+const API_BASE_URL = import.meta.env.DEV
+  ? `http://${window.location.hostname}:3001`
+  : window.location.origin;
 
 export class ApiError extends Error {
   constructor(
@@ -30,7 +32,7 @@ export async function api<T>(
   if (!contentType.includes('application/json')) {
     throw new Error(
       response.ok
-        ? 'The server returned an invalid response. Start PreDine with "npm run dev".'
+        ? 'The server returned an invalid response. Start PreDine with "npm run start:all" from the repository root.'
         : `Request failed (${response.status})`,
     );
   }

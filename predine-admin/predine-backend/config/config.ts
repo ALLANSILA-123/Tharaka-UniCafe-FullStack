@@ -19,6 +19,14 @@ export function getCorsOrigins(): Set<string> {
   );
 }
 
+export function isAllowedRequestOrigin(
+  origin: string | undefined,
+  requestOrigin: string,
+  corsOrigins: ReadonlySet<string>,
+): boolean {
+  return !origin || origin === requestOrigin || corsOrigins.has(origin);
+}
+
 export const port = getPort(3001);
 
 export function getTrustProxyHops(): number {
@@ -113,4 +121,30 @@ export function getUploadsPublicUrl(): string | undefined {
     throw new Error('UPLOADS_PUBLIC_URL must use HTTP or HTTPS.');
   }
   return url.origin;
+}
+
+export function getUnifiedStaticDirectories(): {
+  cafeFrontend: string;
+  predineDist: string;
+  legacyCafeUploads: string;
+} {
+  const backendDirectory = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+  const projectRoot = path.resolve(backendDirectory, '..', '..');
+  const resolveConfiguredPath = (name: string, defaultPath: string) => (
+    path.resolve(projectRoot, process.env[name] || defaultPath)
+  );
+  return {
+    cafeFrontend: resolveConfiguredPath(
+      'CAFE_FRONTEND_DIR',
+      path.resolve(projectRoot, '..', 'cafeteria-system', 'cafe frontend'),
+    ),
+    predineDist: resolveConfiguredPath(
+      'PREDINE_FRONTEND_DIST',
+      path.resolve(projectRoot, 'predine-admin', 'predine-frontend', 'dist'),
+    ),
+    legacyCafeUploads: resolveConfiguredPath(
+      'LEGACY_CAFE_UPLOADS_DIR',
+      path.resolve(projectRoot, '..', 'cafeteria-system', 'backend cafe', 'uploads'),
+    ),
+  };
 }

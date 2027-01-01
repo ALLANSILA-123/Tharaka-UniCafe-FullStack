@@ -6,6 +6,7 @@ import {
   getCorsOrigins,
   getUploadsDirectory,
   getUploadsPublicUrl,
+  isAllowedRequestOrigin,
   isProduction,
 } from '../config/config';
 import { createAuthController } from '../controllers/authController';
@@ -16,7 +17,9 @@ import { createOrderController } from '../controllers/orderController';
 import { createQrTicketController } from '../controllers/qrTicketController';
 import { createStudentController } from '../controllers/studentController';
 import { requireAuth } from '../middleware/auth';
+import { createCounterAuth } from '../middleware/counterAuth';
 import { Store } from '../models/store';
+import { createCafeApi } from './cafeApi';
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -24,6 +27,15 @@ const loginLimiter = rateLimit({
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message: { error: 'Too many sign-in attempts. Try again later.' },
+});
+
+const counterLoginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  message: { error: 'Too many Counter PIN attempts. Try again later.' },
 });
 
 const registrationLimiter = rateLimit({
@@ -50,13 +62,16 @@ export async function createApi(storePath: string | undefined): Promise<{
   const orders = createOrderController(store);
   const qrTickets = createQrTicketController(store);
   const students = createStudentController(store);
+  const counterAuth = createCounterAuth(store);
+  const cafeApi = createCafeApi(store, uploadsDirectory);
 
   router.use(helmet());
   router.use(express.json({ limit: '100kb' }));
   router.use((request, response, next) => {
     const mutatingMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method);
     const origin = request.get('origin');
-    if (isProduction() && mutatingMethod && origin && !corsOrigins.has(origin)) {
+    const requestOrigin = request.get('host') ? `${request.protocol}://${request.get('host')}` : '';
+    if (isProduction() && mutatingMethod && !isAllowedRequestOrigin(origin, requestOrigin, corsOrigins)) {
       response.status(403).json({ error: 'Cross-origin requests are not allowed.' });
       return;
     }
@@ -76,6 +91,9 @@ export async function createApi(storePath: string | undefined): Promise<{
   router.post('/auth/login', loginLimiter, auth.login);
   router.post('/auth/logout', auth.logout);
   router.get('/auth/me', auth.me);
+  router.post('/counter/authenticate', counterLoginLimiter, counterAuth.authenticate);
+  router.get('/counter/session', counterAuth.checkSession);
+  router.post('/counter/logout', counterAuth.logout);
   router.put('/auth/profile', requireAuth(store), auth.updateProfile);
   router.post(
     '/auth/profile/avatar',
@@ -111,12 +129,14 @@ export async function createApi(storePath: string | undefined): Promise<{
   router.put('/gateways/:id', requireAuth(store), gateways.update);
   router.patch('/gateways/:id/test', requireAuth(store), gateways.test);
   router.patch('/orders/:id/status', requireAuth(store), orders.updateStatus);
-  router.post('/qr-tickets/verify', requireAuth(store), qrTickets.verify);
+  router.post('/qr-tickets/verify', counterAuth.requireOperatorOrCounter, qrTickets.verify);
 
   router.get('/students', requireAuth(store), students.list);
   router.post('/students', requireAuth(store), students.create);
   router.put('/students/:id', requireAuth(store), students.update);
   router.delete('/students/:id', requireAuth(store), students.remove);
+
+  router.use('/', cafeApi);
 
   const handleErrors: ErrorRequestHandler = (error, _request, response, _next) => {
     if (error instanceof SyntaxError && 'body' in error) {

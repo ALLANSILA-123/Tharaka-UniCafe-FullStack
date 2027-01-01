@@ -81,6 +81,10 @@ export default function App() {
   }, [isServingCounter]);
 
   useEffect(() => {
+    if (isServingCounter) {
+      setBootstrapping(false);
+      return;
+    }
     let cancelled = false;
     void (async () => {
       try {
@@ -391,6 +395,10 @@ export default function App() {
     }
   };
 
+  if (isServingCounter) {
+    return <CounterView />;
+  }
+
   if (bootstrapping) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#F6F7F8] text-sm text-[#64748B] dark:bg-[#0C1116] dark:text-[#94A3B8]">
@@ -413,10 +421,6 @@ export default function App() {
         }}
       />
     );
-  }
-
-  if (isServingCounter) {
-    return <CounterView operatorName={operator.name} />;
   }
 
   return (
